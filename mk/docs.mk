@@ -27,7 +27,7 @@ skarab_versions_mock: ## Testa o relatorio de versoes sem hardware (--mock)
 	@"$(CASPERFPGA27_PY)" "$(SKARAB_READ_SCRIPT)" "$(if $(HOST),$(HOST),10.0.7.2)" \
 		--mock --fpg "$(FPG_TEST)" $(ARGS)
 
-fpg_doc: ## Documenta os registradores de um .fpg em YAML (FPG=arquivo [ARGS="-o docs/x.yaml"])
+fpg_doc: ## Documenta os registradores de um .fpg em YAML (FPG=arquivo [ARGS="-o /tmp/design.yaml"])
 	@$(PYTHON3) "$(FPG_DOC_SCRIPT)" "$(if $(FPG),$(FPG),$(FPG_TEST))" $(ARGS)
 
 fpg_doc_full: ## Idem, incluindo constantes de projeto e valores simbólicos (--full)

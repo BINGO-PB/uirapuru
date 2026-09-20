@@ -29,7 +29,7 @@ SHELL := /bin/bash
 # --- Parâmetros (sobrescreva na linha de comando) ----------------------------
 #   make skarab_py27_venv FORCE=1
 #   make skarab_versions HOST=10.0.7.2
-#   make fpg_doc FPG=pipelines/fpg/design.fpg ARGS="-o docs/x.yaml"
+#   make fpg_doc FPG=pipelines/fpg/design.fpg ARGS="-o /tmp/design.yaml"
 VENV_NAME         ?= casperfpga27
 FORCE             ?= 0
 WITH_REQUIREMENTS ?= 1
