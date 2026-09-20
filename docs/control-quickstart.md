@@ -17,7 +17,7 @@ flowchart LR
     LC --> OR[uirapuru_orchestrator]
     OR --> RC[uirapuru_record -> SDHDF]
     OR --> AC[uirapuru_acquire --simulate | hardware]
-    RC --> CAT[bingo_sdhdf_files catálogo]
+    RC --> CAT[Catálogo uirapuru_catalog]
 ```
 
 ## Install / entry point

@@ -11,30 +11,45 @@ One session, one SDHDF file: the ``sky`` pass fills ``astronomy_data`` and a
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import h5py
 import numpy as np
 import pytest
 from bingo_sdhdf import factory as sdhdf_factory
+from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
+from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.domain.enums import PassKind
 
+from uirapuru_record.adapters.catalog_registry import CatalogRunRegistrar
 from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
 
 _SPECTRA = 4
 _NCHANNELS = 16
 
 
-def _metadata_file(tmp_path: Path) -> Path:
+def _metadata_file(
+    tmp_path: Path, *, name: str = "observation_metadata.json", utc_start: str = "None"
+) -> Path:
     metadata = {
         "project": {"REAL_USER": "operator", "PROJECT_NAME": "Uirapuru First Light"},
-        "observation": {"OBSERVER": "operator", "OBSERVATION_TYPE": "SCAN", "UTC_START": "None"},
-        "instrument": {"NAME": "backend-01", "MODEL": "Skarab", "BITSTREAM_NAME": "b.fpg"},
+        "observation": {
+            "OBSERVER": "operator",
+            "OBSERVATION_TYPE": "SCAN",
+            "UTC_START": utc_start,
+        },
+        "instrument": {
+            "NAME": "backend-01",
+            "MODEL": "Skarab",
+            "BITSTREAM_NAME": "b.fpg",
+        },
         "receiver": {"RECEIVER_NAME": "UIRAPURU_REC_01", "DIAGRAM_FILE": "None"},
         "telescope": {"TELESCOPE_TYPE": "transit"},
         "beam": {"LABEL": "beam_0", "ALT": 0.0, "AZ": 0.0},
         "band": {"LABEL": "band_0", "NUMBER_OF_CHANNELS": _NCHANNELS},
     }
-    path = tmp_path / "observation_metadata.json"
+    path = tmp_path / name
     path.write_text(json.dumps(metadata))
     return path
 
@@ -94,28 +109,48 @@ def test_every_calibration_load_flips_the_flag(tmp_path: Path, mode: str) -> Non
     assert _read_flag(output) == b"ON"
 
 
-def test_calibration_pass_registers_on_the_sky_session(tmp_path: Path) -> None:
-    """One session == one catalog row: the hot pass must not be refused.
+def test_calibration_pass_registers_on_the_sky_session(
+    tmp_path: Path, catalog_url: str, registrar: CatalogRunRegistrar
+) -> None:
+    """One session == one catalog run: the hot pass must not be refused.
 
-    The catalog policy refuses re-registering a closed observation; a
-    calibration pass appends to the session file, so it re-opens it.
+    The catalog refuses to touch a closed run without an explicit force; a
+    calibration pass appends to the session file, so it re-opens the run and
+    re-closes it with the new content hash — while the run keeps the session
+    start recorded by the sky pass, not the start of the calibration excursion.
     """
-    from bingo_sdhdf_files.adapters.postgres import PostgresObservationRegistry
-
-    registry = PostgresObservationRegistry(f"sqlite:///{tmp_path / 'catalog.db'}")
-    registry.initialize()
-    metadata = _metadata_file(tmp_path)
+    sky = _metadata_file(tmp_path, name="sky.json", utc_start="2026-09-20T10:00:00")
+    hot = _metadata_file(tmp_path, name="hot.json", utc_start="2026-09-20T11:00:00")
     output = tmp_path / "session.hdf"
 
     _record(
         SdhdfRecordSink(
-            output, metadata, nchannels=_NCHANNELS, calibration_mode="sky", registry=registry
+            output,
+            sky,
+            nchannels=_NCHANNELS,
+            calibration_mode="sky",
+            registrar=registrar,
         )
     )
     _record(
         SdhdfRecordSink(
-            output, metadata, nchannels=_NCHANNELS, calibration_mode="hot", registry=registry
+            output,
+            hot,
+            nchannels=_NCHANNELS,
+            calibration_mode="hot",
+            registrar=registrar,
         )
     )
 
-    assert [observation.name for observation in registry.list_observations()] == ["session"]
+    catalog = SqlCatalog(catalog_url)
+    run = catalog.get_run(name="session")
+    assert run.utc_start == datetime(2026, 9, 20, 10, 0)
+    assert run.calibration_mode == "hot"
+    passes = catalog.list_passes(run_name="session")
+    assert [(item.ordinal, item.kind) for item in passes] == [
+        (1, PassKind.SKY),
+        (2, PassKind.HOT),
+    ]
+    # the file changed when the calibrator data was appended: the merged product
+    # carries the hash of the file as it is now, which is what ``verify`` checks
+    assert run.sdhdf_sha256 == sha256_file(output)

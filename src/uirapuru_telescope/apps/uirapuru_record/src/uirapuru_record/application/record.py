@@ -16,7 +16,7 @@ import time
 from threading import Event
 
 from uirapuru_record.ports.receiver import StreamReceiverPort
-from uirapuru_record.ports.sink import SdhdfSinkPort
+from uirapuru_record.ports.sink import SdhdfSinkPort, SinkResult
 
 _POLL = 0.05
 
@@ -31,8 +31,14 @@ def record_stream(
     duration: float | None = None,
     stop_event: Event | None = None,
     log=None,
-) -> int:
-    """Receive frames and sink them; return the number of frames received."""
+) -> SinkResult:
+    """Receive frames and sink them; return the sink's finalization result.
+
+    The result carries the frame count, whether the file validated and whether
+    the run reached the catalog — a catalog failure is reported there rather
+    than raised, because by then the SDHDF file is already written and a
+    recording must not be lost to a database hiccup.
+    """
     receiver.open(host, port, buffer_size)
     deadline = time.time() + duration if duration else None
     count = 0
@@ -50,5 +56,5 @@ def record_stream(
         receiver.close()
         if log is not None:
             log.info("finalizing record (%d frames)", count)
-        sink.close()
-    return count
+        result = sink.close()
+    return result

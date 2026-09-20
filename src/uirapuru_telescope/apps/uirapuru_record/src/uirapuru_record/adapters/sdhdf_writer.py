@@ -5,8 +5,9 @@ SDHDF sink: accumulates the received spectra and writes an SDHDF file (via
 **chunked** — every ``flush_interval`` frames the waterfall is persisted and a
 ``metadata/history`` line is appended recording the flush. On close the
 remaining frames are flushed, ``UTC_END`` is auto-populated, and — when a
-registry is provided — the observation and its product are registered in the
-``bingo_sdhdf_files`` catalog.
+registrar is provided — the run, its pass and its product are recorded in the
+telescope catalog (ADR-0011), the product carrying the SHA-256 of the file as
+written.
 
 # BINGO Collaboration
 # @BINGO-PB
@@ -14,26 +15,22 @@ registry is provided — the observation and its product are registered in the
 
 from __future__ import annotations
 
-import hashlib
 import json
 import socket
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 from bingo_sdhdf import factory as sdhdf_factory
 from bingo_sdhdf.application.history import HistoryRecorder
 from bingo_sdhdf.application.rows import coerce_value
-from bingo_sdhdf_files.ports.registry import (
-    ObservationDraft,
-    ObservationRegistryPort,
-    ProductDraft,
-)
+from uirapuru_catalog.domain.enums import PassKind, SourceKind, StreamTransport
+
+from uirapuru_record.adapters.catalog_registry import sdhdf_product_draft
+from uirapuru_record.ports.registrar import RunRegistrarPort
+from uirapuru_record.ports.sink import SinkResult
 
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%S"
-_DEFAULT_PROJECT = "Uirapuru First Light"
-_CHUNK = 1 << 20
 
 #: observation modes that fill ``calibrator_data`` instead of ``astronomy_data``
 _CALIBRATION_LOADS = ("hot", "warm", "cold")
@@ -60,33 +57,26 @@ def _mark_calibration(document, calibration: bool) -> None:
     node.shape = tuple(rows.shape)
 
 
-@dataclass(frozen=True)
-class SinkResult:
-    """Outcome of finalizing a recorded observation."""
-
-    frames: int
-    valid: bool
-    registered: bool = False
-    observation_id: int | None = None
+def _pass_kind(calibration_mode: str) -> PassKind:
+    """Map the recorder's ``calibration_mode`` to the catalog's pass kind."""
+    try:
+        return PassKind(calibration_mode.lower())
+    except ValueError as exc:
+        expected = ", ".join(kind.value for kind in PassKind)
+        raise ValueError(
+            f"unknown calibration mode {calibration_mode!r}: expected one of {expected}"
+        ) from exc
 
 
 def _now_utc() -> str:
-    return datetime.now(timezone.utc).strftime(_UTC_FORMAT)
+    return datetime.now(UTC).strftime(_UTC_FORMAT)
 
 
 def _parse_dt(text: str) -> datetime:
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.tzinfo is not None:
-        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        value = value.astimezone(UTC).replace(tzinfo=None)
     return value
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(_CHUNK), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 class SdhdfRecordSink:
@@ -100,9 +90,11 @@ class SdhdfRecordSink:
         nchannels: int = 1024,
         beams: int = 1,
         bands: int = 1,
-        registry: ObservationRegistryPort | None = None,
+        registrar: RunRegistrarPort | None = None,
         observer: str | None = None,
         calibration_mode: str = "sky",
+        source: SourceKind | None = None,
+        stream_transport: StreamTransport | None = None,
         flush_interval: int | None = None,
         compression: str | None = None,
         log=None,
@@ -112,8 +104,10 @@ class SdhdfRecordSink:
         self._nchannels = nchannels
         self._beams = beams
         self._bands = bands
-        self._registry = registry
+        self._registrar = registrar
         self._observer = observer
+        self._source = source
+        self._stream_transport = stream_transport
         self._calibration_mode = calibration_mode
         self._calibration = calibration_mode in _CALIBRATION_LOADS
         self._data_path = _CALIBRATOR_DATA_PATH if self._calibration else _ASTRONOMY_DATA_PATH
@@ -172,12 +166,24 @@ class SdhdfRecordSink:
         report = sdhdf_factory.validate_sdhdf(self._output, version="bingo-1.0")
         if self._log is not None:
             self._log.info("SDHDF valid: %s (%d issues)", report.ok, len(report.errors))
-        registered, observation_id = self._register(self._start or _now_utc(), _now_utc())
+        return self._finalize(report.ok)
+
+    def _finalize(self, valid: bool) -> SinkResult:
+        """Register the run, never letting a catalog failure undo the file."""
+        registered, run_id, error = False, None, None
+        try:
+            registered, run_id = self._register(self._start or _now_utc(), _now_utc())
+        except Exception as exc:  # the file is written: don't lose it over the catalog
+            error = f"{type(exc).__name__}: {exc}"
+            if self._log is not None:
+                msg = f"catalog registration failed for {self._output.name}: {error}"
+                self._log.error(msg)
         return SinkResult(
             frames=len(self._frames),
-            valid=report.ok,
+            valid=valid,
             registered=registered,
-            observation_id=observation_id,
+            run_id=run_id,
+            registration_error=error,
         )
 
     def _ensure_file(self) -> None:
@@ -229,31 +235,45 @@ class SdhdfRecordSink:
         freq_node.shape = tuple(freq_arr.shape)
 
     def _register(self, start: str, end: str) -> tuple[bool, int | None]:
-        if self._registry is None:
+        if self._registrar is None:
             return False, None
-        project_id = self._registry.ensure_project(name=_DEFAULT_PROJECT)
-        name = self._output.stem
-        # one session == one observation in the catalog: a calibration pass
-        # appends to the file the sky pass registered, so it re-opens the
-        # (already closed) session instead of being refused
+        run_name = self._output.stem
+        # one session == one SDHDF file: a calibration pass appends to the file
+        # the sky pass registered, so the run is re-opened and re-closed with
+        # ``force`` — explicitly, and the products merge instead of duplicating.
         force = self._calibration
-        self._registry.register_observation(
-            ObservationDraft(
-                name=name,
-                project_id=project_id,
-                observer=self._observer,
-                date_start=_parse_dt(start),
+        started, ended = _parse_dt(start), _parse_dt(end)
+        self._registrar.start_run(
+            name=run_name,
+            utc_start=started,
+            observer=self._observer,
+            session_name=run_name,
+            calibration_mode=self._calibration_mode,
+            force=force,
+        )
+        self._registrar.start_pass(
+            run_name=run_name,
+            kind=_pass_kind(self._calibration_mode),
+            utc_start=started,
+            n_channels=self._nchannels,
+            source=self._source,
+            stream_transport=self._stream_transport,
+            description=(
+                f"{self._calibration_mode} pass: {len(self._frames)} frames, "
+                f"{self._chunks} chunk(s)"
             ),
             force=force,
         )
-        product = ProductDraft(
-            kind="sdhdf",
-            name=self._output.name,
-            path=str(self._output),
-            sha256=_sha256(self._output),
-            size_bytes=self._output.stat().st_size,
+        product = sdhdf_product_draft(
+            self._output,
+            sdhdf_class="calibrator_data" if self._calibration else "astronomy_data",
+            host=socket.gethostname(),
         )
-        closed = self._registry.close_observation(
-            name=name, utc_end=_parse_dt(end), products=[product], force=force
+        run = self._registrar.finish_run(
+            name=run_name,
+            utc_end=ended,
+            products=[product],
+            calibration_mode=self._calibration_mode,
+            force=force,
         )
-        return True, closed.id
+        return True, run.id

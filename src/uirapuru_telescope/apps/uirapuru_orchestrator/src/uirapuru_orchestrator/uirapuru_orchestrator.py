@@ -69,10 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="dest_port: port the receiver binds (written on the board)",
     )
     parser.add_argument(
-        "--no-upload", action="store_true", help="Do not reprogram the FPGA; drive it as it is"
+        "--no-upload",
+        action="store_true",
+        help="Do not reprogram the FPGA; drive it as it is",
     )
-    parser.add_argument("--db-url", help="Database URL for catalog registration")
-    parser.add_argument("--no-register", action="store_true", help="Do not register in the catalog")
+    parser.add_argument("--db-url", help="Catalog database URL forwarded to uirapuru_record")
+    parser.add_argument(
+        "--no-register",
+        action="store_true",
+        help="Do not register the run in the catalog",
+    )
     parser.add_argument(
         "--duration", type=float, default=10.0, help="Acquisition duration in seconds"
     )
@@ -85,7 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Python interpreter for the SKARAB control app (e.g. conda py2.7)",
     )
     parser.add_argument(
-        "--record-python", default=sys.executable, help="Python interpreter for uirapuru_record"
+        "--record-python",
+        default=sys.executable,
+        help="Python interpreter for uirapuru_record",
     )
     parser.add_argument("--nchannels", type=int, default=1024, help="Number of spectrum channels")
     parser.add_argument("--n-pols", type=int, default=2, help="Polarisations in the SPEAD payload")

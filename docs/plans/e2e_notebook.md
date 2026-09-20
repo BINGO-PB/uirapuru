@@ -645,8 +645,8 @@ Estrutura (células) — **tudo lido do `observation.toml`** (sem número mágic
    orquestrador sobe receptor + record; obs 01 (`sky`) e obs 02 (`hot`)
    escrevem no **mesmo** arquivo (§5b); logs das duas pontas exibidos
    (requisito "recebidos em background com log").
-5. **Registro** — consultar o catálogo (`bingo_sdhdf_files`): observação,
-   produtos, `date_start/end`, hashes.
+5. **Registro** — consultar o catálogo (`uirapuru_catalog`): run, passes,
+   produtos, `utc_start/utc_end`, hashes.
 6. **Estrutura** — `visualize_sdhdf` (árvore) + `h5py` do arquivo gerado.
 7. **Metadados** — atributos SDHDF, tabelas (`primary_header` com
    `CALIBRATION_MODE`, `instrument_configuration`,

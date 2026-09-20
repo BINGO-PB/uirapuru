@@ -4,16 +4,16 @@ Fase 6 E2E in loopback (no hardware): the control stack
 (:func:`uirapuru_control.application.composition.build_control_stack`) runs a
 real observation through ``uirapuru_orchestrator --simulate`` —
 ``uirapuru_acquire`` streams synthetic spectra to ``uirapuru_record``, which
-writes an SDHDF file chunk by chunk (history line per flush), registers the
-observation/product in the ``bingo_sdhdf_files`` catalog on close, and the
-monitor (``GET /status``) receives lifecycle + telemetry during the run.
+writes an SDHDF file chunk by chunk (history line per flush), records the run
+and its product in the telescope catalog on close, and the monitor
+(``GET /status``) receives lifecycle + telemetry during the run.
 
 Covers the Fase 6 gate: COMPLETED with a valid ``bingo-1.0`` file + catalog
 entry + per-chunk history + telemetry at /status; abort on configuration
 failure (no orphan data file); and bram/spead × udp/unix smoke combos.
 
 The ``postgres``-marked test (S8) repeats the happy path with the catalog on a
-real PostgreSQL server (activated by ``BINGO_TEST_POSTGRES_URL``; the shared
+real PostgreSQL server (activated by ``UIRAPURU_TEST_POSTGRES_URL``; the shared
 ``postgres_url`` fixture skips it otherwise).
 
 # BINGO Collaboration
@@ -26,12 +26,13 @@ import json
 import threading
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from bingo_sdhdf import factory as sdhdf_factory
-from bingo_sdhdf_files.adapters.postgres import PostgresObservationRegistry
+from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
+from uirapuru_catalog.domain.enums import ProductKind
 
 from uirapuru_control.adapters.unix_telemetry import send_sample
 from uirapuru_control.application.launch import build_observation_metadata
@@ -98,7 +99,7 @@ def _spec(
 
 def _sample() -> TelemetrySample:
     return TelemetrySample(
-        utc=datetime.now(timezone.utc),
+        utc=datetime.now(UTC),
         state=AcquisitionState.STREAMING,
         frames=2,
         link_ok=True,
@@ -171,9 +172,8 @@ def test_e2e_simulate_happy_spead_udp(tmp_path: Path) -> None:
         history = sdhdf_factory.query_history(output)
         assert len(history) >= 2, "expected a history line per flushed chunk"
 
-        registry = PostgresObservationRegistry(db_url)
-        names = [obs.name for obs in registry.list_observations()]
-        assert output.stem in names
+        catalog = SqlCatalog(db_url)
+        assert [run.name for run in catalog.list_runs()] == [output.stem]
     finally:
         stack.metrics_server.stop()
 
@@ -196,12 +196,13 @@ def test_e2e_simulate_postgres_catalog(tmp_path: Path, clean_postgres_catalog: s
         assert result.state is ControlState.COMPLETED, result.message
         _assert_output(output)
 
-        registry = PostgresObservationRegistry(db_url)
-        observations = registry.list_observations()
-        assert [obs.name for obs in observations] == ["e2e_pg"]
-        assert observations[0].date_end is not None
-        assert observations[0].products is not None
-        assert "sdhdf:" in observations[0].products
+        catalog = SqlCatalog(db_url)
+        assert [run.name for run in catalog.list_runs()] == ["e2e_pg"]
+        run = catalog.get_run(name="e2e_pg")
+        assert run.utc_end is not None
+        products = catalog.list_products(run_name="e2e_pg")
+        assert [product.kind for product in products] == [ProductKind.SDHDF]
+        assert run.sdhdf_sha256 == products[0].sha256
     finally:
         stack.metrics_server.stop()
 
@@ -249,6 +250,6 @@ def test_e2e_simulate_abort_on_config_failure(tmp_path: Path) -> None:
     assert "configuration failed" in result.message
     assert not output.exists(), "no data file may be created on a config failure"
 
-    registry = PostgresObservationRegistry(db_url)
-    registry.initialize()
-    assert [obs.name for obs in registry.list_observations()] == []
+    catalog = SqlCatalog(db_url)
+    catalog.initialize()
+    assert catalog.list_runs() == []

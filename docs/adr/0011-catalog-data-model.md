@@ -10,7 +10,7 @@
 
 ## Context
 
-The catalog that today lives in `bingo_sdhdf_files` (models
+The catalog sketch that lived in `bingo_sdhdf_files` (models
 `project` / `users` / `observations` / `observation_users`, plus a
 `products` TEXT column) was written before the hardware side existed. It is not
 enough to guarantee the traceability of the scientific products of a radio
@@ -545,12 +545,15 @@ machinery: no compatibility views, no back-fill script, no dual-model period.
 ### 11. Consequences
 
 - `bingo_sdhdf_files` (engine repo) keeps the **file service** (create / close /
-  hash / history / init-observation) and defines the `ObservationRegistrarPort`
-  (a `typing.Protocol`); its `adapters/postgres/*`, `db`/`users` CLI commands
-  and the DB dependency leave the project. Without a registrar the file service
-  still works (no-op adapter), so the engine stays standalone.
-- `uirapuru_record` wires the catalog adapter into the record sink (same
-  repository: a direct dependency, no git source needed).
+  hash / history / init-observation) and drops its catalog: `adapters/postgres/*`,
+  the `db`/`users` CLI commands and the `ports/registry.py` module they were
+  built on all leave the project. The file service still works without any
+  catalog, so the engine stays standalone — the *recorder* is the part that needs
+  one, and it declares the port itself (`uirapuru_record.ports.registrar`).
+- `uirapuru_record` wires the catalog in (see §14): a direct dependency on the
+  sibling project `uirapuru_catalog` and an adapter that resolves the inventory
+  and calls the port. Recording is registered **by default** (`--no-register`
+  opts out): a run without a catalog row cannot be traced back to its file.
 - The catalog is **facility-scoped**: BINGO becomes a second `facility` row set,
   not a second database.
 - The GUI (`bingo_sdhdf_catalog`) must not turn the engine repo into a consumer
@@ -604,7 +607,48 @@ immutable, its location is not), `product_lineage` + `pipeline_run` +
 catalog GUI's `admins` configuration.
 
 Still open from §12: pointing sampling (F3), `runtime_snapshot` and
-`session_report` (F3), automatic lineage and DOI/manifest (F4), the wiring of
-`uirapuru_record` to this catalog instead of `bingo_sdhdf_files`, and the
-retirement of the superseded SQLModel catalog inside `bingo_sdhdf_files` (which
-is now dead weight: no data, no consumer once the recorder is wired).
+`session_report` (F3), automatic lineage and DOI/manifest (F4), and the
+retirement of the superseded SQLModel catalog inside `bingo_sdhdf_files` (now
+dead weight: no data, and no consumer — the recorder is wired, see §14).
+
+## 14. The recorder is wired (F1.5, 2026-09-20)
+
+`uirapuru_record` no longer talks to `bingo_sdhdf_files`; it records through
+`uirapuru_catalog`:
+
+| Piece | Where | Why there |
+|---|---|---|
+| `RunRegistrarPort` | `uirapuru_record/ports/registrar.py` | the sink is an adapter of the recorder, so the seam is the recorder's own port: `start_run`, `start_pass`, `finish_run` — named after what the recorder does with the *file* |
+| `CatalogRunRegistrar` | `uirapuru_record/adapters/catalog_registry.py` | resolves the inventory once per process and calls the catalog; `CatalogSettings` is the `[catalog]` TOML section |
+| `SinkResult` | `uirapuru_record/ports/sink.py` | the outcome of `close()` (frames, valid, registered, run id) belongs to the port, not to the adapter that happens to implement it |
+
+Decisions taken while wiring:
+
+- **Authorship, not access.** `--observer` becomes a `person` (who took the
+data); the recorder never creates an `account`. Access is provisioned by an
+operator (`uirapuru-catalog add account`), so a recording process cannot mint
+its own roles.
+- **The schema is created on SQLite only.** `create_schema` is tri-state
+(`None` = auto): a PostgreSQL URL is expected to be at the Alembic head, so a
+production catalog cannot silently diverge from the migrations.
+- **A pass is a pass of its run.** The sink appends a `run_pass` (kind from
+`--calibration-mode`, `source` from the acquisition mode, transport from
+`--transport`); passes never open a second run, because they never touch a
+second file.
+- **A calibration append is forced, and the products merge.** `open_run` and
+`add_pass` gained the explicit `force` that `close_run` already had. The run
+keeps the **session start** recorded by the first pass (an appended excursion
+must not move it), while the hash of the appended file replaces the previous
+one — so `catalog verify` reports the change instead of holding a stale product.
+- **Registration by default.** `--db-url` → `UIRAPURU_CATALOG_DB_URL` →
+`./catalog.db`; `--no-register` is the explicit way out. The control plane keeps
+forwarding `--db-url` to the orchestrator and the recorder untouched.
+- **A catalog failure never costs the recording.** The registration runs after
+the file is written and valid, and it is wrapped: a failure is reported
+(`SinkResult.registration_error`, a loud stderr line) instead of raised, so a
+database outage cannot lose a finished session — and the operator sees that the
+run is *not* traceable instead of assuming it is.
+
+Verified by `tests/record/` on SQLite and by the control-plane E2E with the
+catalog on real PostgreSQL (`tests/control/integration/test_e2e_simulate.py`,
+`-m postgres`).

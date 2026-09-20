@@ -157,3 +157,15 @@ clr-link-mon-count
 fan-runtime [lf|lm|lb|rb|fpga]
 fan-pwm-avg [lf|lm|lb|rb|fpga]
 help
+
+
+- [ ] Vamos fazer o wiring de uirapuru-telescope com o conteúdo do repo
+- [ ] fazer uma limpeza em arquivos desnecessários ou legados, deixando o repo em estado limpo
+- [ ] Acrescentar os arquivos obrigatórios de repo, readme, licence, contributing, manifest
+- [ ] uirapuru-catalog deve receber configuração do banco de dados, que está rodando como container de bingo-01
+- [ ] Avaliar possibilidade de compilar progska em bingo-01 com GLIB vindo de conda environment para garantir funcionalidade em todas as máquinas
+- [ ] Estruturar DOCS para que contenha seções: Introduction, Installation, Quick Start, HowTos, API e Design Considerations
+- [ ] Documentare alvos do makefile
+- [ ] Documentar teste udp
+- [ ] MVP: criar pasta /observations/first_run com todos os arquivos de configuração necessários, realizar uma observação com fpg inpe_decimation (copiado e renomeado como first_run_dec8_1k.fpg) com registro completo dos dados de uirapuru_catalog, recepção de dados por cliente spead, geração de hdf5 e registro no banco de dados.
+- [ ] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco

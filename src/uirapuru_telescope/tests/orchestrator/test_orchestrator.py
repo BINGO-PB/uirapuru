@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 from bingo_sdhdf import factory as sdhdf_factory
-from bingo_sdhdf_files.adapters.postgres import PostgresObservationRegistry
+from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
 
 ORCHESTRATOR_MODULE = "uirapuru_orchestrator.uirapuru_orchestrator"
 
@@ -36,7 +36,11 @@ def _metadata_file(tmp_path: Path) -> Path:
             "OBSERVATION_TYPE": "DRIFT-SCAN",
             "UTC_START": "None",
         },
-        "instrument": {"NAME": "backend-01", "MODEL": "Skarab", "BITSTREAM_NAME": "b.fpg"},
+        "instrument": {
+            "NAME": "backend-01",
+            "MODEL": "Skarab",
+            "BITSTREAM_NAME": "b.fpg",
+        },
         "receiver": {"RECEIVER_NAME": "UIRAPURU_REC_01", "DIAGRAM_FILE": "d.png"},
         "telescope": {"TELESCOPE_TYPE": "transit"},
         "beam": {"LABEL": "beam_0", "ALT": 0.0, "AZ": 0.0},
@@ -80,6 +84,6 @@ def test_orchestrator_end_to_end(tmp_path: Path) -> None:
     node = document.find("beam_0/band_0/astronomy_data/data")
     assert node.shape[0] >= 1  # at least one integration was recorded
 
-    registry = PostgresObservationRegistry(db_url)
-    names = [obs.name for obs in registry.list_observations()]
-    assert "obs" in names
+    catalog = SqlCatalog(db_url)
+    assert [run.name for run in catalog.list_runs()] == ["obs"]
+    assert catalog.get_run(name="obs").utc_end is not None

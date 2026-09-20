@@ -52,6 +52,12 @@ uirapuru-acquire = { workspace = true }
 uirapuru-control = { workspace = true }
 uirapuru-orchestrator = { workspace = true }
 uirapuru-record = { workspace = true }
+# The telescope catalog (ADR-0011) is a sibling standalone project inside this
+# repository: the recorder consumes it, so the workspace points at the checkout
+# instead of pulling it through git. `editable = true` is deliberate — the
+# catalog is developed in place, and a copied install would silently serve a
+# stale wheel to the recorder's tests.
+uirapuru-catalog = { path = "../uirapuru_catalog", editable = true }
 # The SDHDF engine and its catalog companion live in the standalone
 # BINGO-PB/BINGO_SDHDF repository and are consumed as git dependencies, so this
 # project is self-contained (no sibling checkout required):

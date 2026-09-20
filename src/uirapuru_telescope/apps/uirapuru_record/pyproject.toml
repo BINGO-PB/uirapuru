@@ -3,9 +3,13 @@ name = "uirapuru-record"
 version = "0.1.0"
 description = "Uirapuru acquisition software / data server writing SDHDF (chunked + catalog)."
 requires-python = ">=3.11"
-# Runtime deps on the standalone engine + catalog (S6): resolved as uv path
-# sources declared at the workspace root (uirapuru_telescope/pyproject.toml).
-dependencies = ["bingo-sdhdf", "bingo-sdhdf-files"]
+# Runtime deps on the standalone engine + the telescope catalog: the engine
+# (`bingo-sdhdf`, `bingo-sdhdf-files`) is consumed as a git dependency and the
+# catalog is the sibling project `src/uirapuru_catalog/` (same repository, so a
+# plain path source — no git round-trip for code that lives here). The `[db]`
+# extra is psycopg: the field catalog is PostgreSQL, and depending on it
+# transitively through the engine would break the day that dependency goes.
+dependencies = ["bingo-sdhdf", "bingo-sdhdf-files", "uirapuru-catalog[db]"]
 
 [build-system]
 requires = ["hatchling"]

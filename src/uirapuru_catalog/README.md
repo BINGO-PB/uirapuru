@@ -74,11 +74,24 @@ uirapuru-catalog run show --run first_light
 *evidence*, and `--rehash` only fills hashes that were never recorded (a product
 registered when its file was not reachable).
 
+## Who writes to it
+
+`uirapuru_record` (the recording client) records through the port
+`uirapuru_record.ports.registrar.RunRegistrarPort`, implemented by
+`uirapuru_record.adapters.catalog_registry.CatalogRunRegistrar`: one SDHDF file
+is one run, every recording invocation appends a pass, and the file is
+registered as a product with its SHA-256. Registration is on by default
+(`--db-url` → `UIRAPURU_CATALOG_DB_URL` → `./catalog.db`, SQLite) and
+`uirapuru-catalog verify` checks the result afterwards; a PostgreSQL catalog is
+expected to be at the Alembic head (`db upgrade`) rather than bootstrapped by
+the recorder (ADR-0011 §14).
+
 ## Implemented so far
 
 | Phase | Content | Status |
 |---|---|---|
 | **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + the `obscore` view + `catalog verify` + the Alembic baseline | ✅ this delivery |
+| **F1.5** | `uirapuru_record` records through this catalog (run, pass, hashed product) instead of the retired SQLModel one | ✅ this delivery |
 | F2 | inventory & firmware (`backend, host, firmware_image, register_map, control_software, config_profile, backend_mode`) | ⬜ |
 | F3 | execution detail (`runtime_snapshot, session_report, pointing, software_environment`) | ⬜ |
 | F4 | scientific provenance (`calibration`, lineage automation, releases/DOI) | ⬜ |

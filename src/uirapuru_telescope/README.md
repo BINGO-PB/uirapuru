@@ -34,8 +34,10 @@ uv run uirapuru-acquire --help
 
 `uirapuru_record` consumes `bingo-sdhdf` and `bingo-sdhdf-files` as **git
 dependencies** of the standalone engine repository (see
-`[tool.uv.sources]` in `pyproject.toml`). To develop against a local checkout,
-replace those two entries with `{ path = "/path/to/BINGO_SDHDF" }` and
+`[tool.uv.sources]` in `pyproject.toml`), plus `uirapuru-catalog` — the sibling
+project `src/uirapuru_catalog/` of *this* repository, so a plain path source.
+To develop against a local engine checkout, replace the two git entries with
+`{ path = "/path/to/BINGO_SDHDF" }` and
 `{ path = "/path/to/BINGO_SDHDF/bingo_sdhdf_files" }`, then re-run `uv lock`.
 To move to a newer engine revision: `uv lock --upgrade-package bingo-sdhdf
 --upgrade-package bingo-sdhdf-files`.

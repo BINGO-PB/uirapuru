@@ -1,7 +1,7 @@
 """src/uirapuru_telescope/tests/record/test_sdhdf_writer.py
 
-The SDHDF sink: accumulates frames, writes a valid SDHDF waterfall and
-registers the observation/product in the catalog on close.
+The SDHDF sink: accumulates frames, writes a valid SDHDF waterfall and records
+the run, its pass and the hashed product in the telescope catalog.
 
 # BINGO Collaboration
 # @BINGO-PB
@@ -13,17 +13,23 @@ from pathlib import Path
 
 import numpy as np
 from bingo_sdhdf import factory as sdhdf_factory
-from bingo_sdhdf_files.adapters.postgres import PostgresObservationRegistry
+from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
+from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.domain.enums import PassKind
 
+from uirapuru_record.adapters.catalog_registry import CatalogRunRegistrar
 from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
 
 
-def test_sink_writes_valid_sdhdf_and_registers(tmp_path: Path, metadata_file: Path) -> None:
-    registry = PostgresObservationRegistry(f"sqlite:///{tmp_path / 'catalog.db'}")
-    registry.initialize()
+def test_sink_writes_valid_sdhdf_and_registers(
+    tmp_path: Path,
+    metadata_file: Path,
+    registrar: CatalogRunRegistrar,
+    catalog: SqlCatalog,
+) -> None:
     output = tmp_path / "obs.hdf"
     sink = SdhdfRecordSink(
-        output, metadata_file, nchannels=1024, registry=registry, observer="operator"
+        output, metadata_file, nchannels=1024, registrar=registrar, observer="operator"
     )
     for index in range(5):
         sink.add_frame(index, 1000.0 + index, np.linspace(0.0, 1.0, 1024, dtype="<f4"))
@@ -32,19 +38,27 @@ def test_sink_writes_valid_sdhdf_and_registers(tmp_path: Path, metadata_file: Pa
     assert result.frames == 5
     assert result.valid is True
     assert result.registered is True
-    assert result.observation_id is not None
+    assert result.run_id is not None
 
     document = sdhdf_factory.read_sdhdf(output, lazy=False)
     node = document.find("beam_0/band_0/astronomy_data/data")
     assert node.shape == (5, 1, 1024, 1)
 
-    closed = next(obs for obs in registry.list_observations() if obs.name == "obs")
-    assert closed.date_end is not None
-    assert "obs.hdf" in (closed.products or "")
-    assert closed.observer == "operator"
+    run = catalog.get_run(name="obs")
+    assert run.id == result.run_id
+    assert run.utc_end is not None
+    assert run.sdhdf_path == str(output)
+    assert run.sdhdf_sha256 == sha256_file(output)
+    assert run.project_id is not None
+    assert run.observer_id is not None
+    products = catalog.list_products(run_name="obs")
+    assert [product.name for product in products] == ["obs.hdf"]
+    assert products[0].sdhdf_class == "astronomy_data"
+    passes = catalog.list_passes(run_name="obs")
+    assert [(item.ordinal, item.kind) for item in passes] == [(1, PassKind.SKY)]
 
 
-def test_sink_without_registry(tmp_path: Path, metadata_file: Path) -> None:
+def test_sink_without_registrar(tmp_path: Path, metadata_file: Path) -> None:
     output = tmp_path / "obs.hdf"
     sink = SdhdfRecordSink(output, metadata_file, nchannels=256)
     sink.add_frame(0, 1.0, np.zeros(256, dtype="<f4"))
@@ -52,6 +66,37 @@ def test_sink_without_registry(tmp_path: Path, metadata_file: Path) -> None:
     assert result.frames == 1
     assert result.valid is True
     assert result.registered is False
+    assert result.run_id is None
+    assert result.registration_error is None
+
+
+class _BrokenRegistrar:
+    """A registrar whose catalog is down (the failure mode that matters)."""
+
+    def start_run(self, **kwargs: object) -> object:
+        raise RuntimeError("catalog is down")
+
+    def start_pass(self, **kwargs: object) -> object:
+        raise AssertionError("start_pass must not run when start_run failed")
+
+    def finish_run(self, **kwargs: object) -> object:
+        raise AssertionError("finish_run must not run when start_run failed")
+
+
+def test_registration_failure_keeps_the_recording(tmp_path: Path, metadata_file: Path) -> None:
+    """A catalog outage must not cost the SDHDF file that was recorded."""
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=256, registrar=_BrokenRegistrar())
+    sink.add_frame(0, 1.0, np.zeros(256, dtype="<f4"))
+
+    result = sink.close()
+
+    assert result.registered is False
+    assert result.run_id is None
+    assert result.registration_error is not None
+    assert "catalog is down" in result.registration_error
+    assert output.is_file()
+    assert sdhdf_factory.validate_sdhdf(output, version="bingo-1.0").ok
 
 
 def test_sink_chunked_flush_records_history(tmp_path: Path, metadata_file: Path) -> None:

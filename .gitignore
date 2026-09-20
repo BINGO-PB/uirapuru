@@ -41,6 +41,7 @@ data/sessao_*.json
 
 # --- Catálogo: banco SQLite local padrão ------------------------------------
 catalog.db
+*.db-journal
 
 # --- Segredos / configuração local ------------------------------------------
 .env

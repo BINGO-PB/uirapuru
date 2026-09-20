@@ -4,8 +4,12 @@
 Uirapuru recording client CLI.
 
 Receives the UDP data stream from ``uirapuru_acquire`` and saves it to an
-SDHDF file on disk. When a database URL is provided it also registers the
-observation and its product in the ``bingo_sdhdf_files`` catalog on close.
+SDHDF file on disk. On close it also records the run, its pass and the file
+(hashed) in the **telescope catalog** (ADR-0011), so the data is traceable;
+``--no-register`` skips that step explicitly.
+
+The catalog target follows the catalog's own precedence: ``--db-url``, then
+``UIRAPURU_CATALOG_DB_URL``, then a local ``catalog.db``.
 
 Usage:
     python uirapuru_record.py --bind-port 9000 --output obs.hdf \
@@ -27,15 +31,20 @@ import signal
 import sys
 import threading
 
-from bingo_sdhdf_files.adapters.postgres import PostgresObservationRegistry
-from bingo_sdhdf_files.ports.registry import ObservationRegistryPort
+from uirapuru_catalog.config import database_origin, resolve_db_url
+from uirapuru_catalog.domain.enums import SourceKind, StreamTransport
 
+from uirapuru_record.adapters.catalog_registry import (
+    CatalogRunRegistrar,
+    CatalogSettings,
+)
 from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
 from uirapuru_record.adapters.udp_receiver import UdpStreamReceiver
 from uirapuru_record.adapters.unix_receiver import UnixStreamReceiver
 from uirapuru_record.application.record import record_stream
 from uirapuru_record.config import load_config, merge_sections
 from uirapuru_record.ports.receiver import StreamReceiverPort
+from uirapuru_record.ports.registrar import RunRegistrarPort
 
 DEFAULTS = {
     "record": {
@@ -46,15 +55,24 @@ DEFAULTS = {
         "nchannels": 1024,
         "beams": 1,
         "bands": 1,
-        "db_url": None,
         "observer": None,
         "calibration_mode": "sky",
+        "source": None,
         "transport": "udp",
         "unix_socket": "",
         "flush_interval": None,
         "compression": None,
         "log_dir": "/var/log/uirapuru",
-    }
+    },
+    # Recording is registered unless it is explicitly not: a run without a
+    # catalog row cannot be traced back to its file. ``None`` means "not
+    # configured here", so the registrar's own documented defaults apply.
+    "catalog": {
+        "db_url": None,
+        "facility": None,
+        "project_code": None,
+        "project_name": None,
+    },
 }
 
 
@@ -72,15 +90,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--unix-socket", help="Unix socket path (--transport unix)")
     parser.add_argument(
-        "--flush-interval", type=int, help="Flush + record a history line every N frames"
+        "--flush-interval",
+        type=int,
+        help="Flush + record a history line every N frames",
     )
     parser.add_argument("--compression", help="SDHDF data filter, e.g. gzip")
     parser.add_argument("--output", required=True, help="Output SDHDF file path")
     parser.add_argument("--metadata", required=True, help="Observation-metadata JSON template")
-    parser.add_argument("--db-url", help="Database URL for catalog registration")
-    parser.add_argument("--no-register", action="store_true", help="Do not register in the catalog")
     parser.add_argument(
-        "--duration", type=float, help="Recording duration in seconds (0 = until stopped)"
+        "--db-url",
+        help="Catalog database URL (default: $UIRAPURU_CATALOG_DB_URL, then ./catalog.db)",
+    )
+    parser.add_argument("--facility", help="Catalog facility this recording belongs to")
+    parser.add_argument("--project", help="Catalog project code recorded for the run")
+    parser.add_argument(
+        "--no-register",
+        action="store_true",
+        help="Record the file without a catalog row",
+    )
+    parser.add_argument(
+        "--duration",
+        type=float,
+        help="Recording duration in seconds (0 = until stopped)",
     )
     parser.add_argument("--nchannels", type=int, help="Number of spectrum channels")
     parser.add_argument("--beams", type=int, help="Number of beam instances")
@@ -91,16 +122,27 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["sky", "hot", "warm", "cold"],
         help="Observation load: sky -> astronomy data, hot/warm/cold -> calibrator data",
     )
+    parser.add_argument(
+        "--source",
+        choices=["bram", "spead"],
+        help="Where the acquisition read the data from (recorded on the pass)",
+    )
     parser.add_argument("--log-dir", help="Log directory (default /var/log/uirapuru)")
     return parser
 
 
-def _build_registry(db_url: str | None) -> ObservationRegistryPort | None:
-    if db_url is None:
-        return None
-    registry = PostgresObservationRegistry(db_url)
-    registry.initialize()
-    return registry
+def _build_registrar(
+    catalog_cfg: dict[str, object], *, log=None
+) -> tuple[CatalogRunRegistrar, str]:
+    """Build the catalog registrar, and describe where it writes."""
+    explicit = catalog_cfg.get("db_url")
+    url = resolve_db_url(str(explicit) if explicit else None)
+    values = dict(catalog_cfg)
+    values["db_url"] = url
+    settings = CatalogSettings.from_mapping(values)
+    registrar = CatalogRunRegistrar.from_settings(settings, log=log)
+    origin = database_origin(str(explicit) if explicit else None)
+    return registrar, f"{url} [{origin}]"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,9 +161,9 @@ def main(argv: list[str] | None = None) -> int:
         "nchannels",
         "beams",
         "bands",
-        "db_url",
         "observer",
         "calibration_mode",
+        "source",
         "transport",
         "unix_socket",
         "flush_interval",
@@ -131,11 +173,15 @@ def main(argv: list[str] | None = None) -> int:
         value = getattr(args, name)
         if value is not None:
             cli_values[name] = value
-    cfg = merge_sections(DEFAULTS, file_cfg, {"record": cli_values})["record"]
-
-    if args.no_register:
-        cfg["db_url"] = None
-    db_url = cfg.get("db_url")
+    catalog_values: dict[str, object] = {}
+    if args.db_url:
+        catalog_values["db_url"] = args.db_url
+    if args.facility:
+        catalog_values["facility"] = args.facility
+    if args.project:
+        catalog_values["project_code"] = args.project
+    merged = merge_sections(DEFAULTS, file_cfg, {"record": cli_values, "catalog": catalog_values})
+    cfg = merged["record"]
     observer = cfg.get("observer") or getpass.getuser()
 
     log = None
@@ -147,7 +193,10 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         pass  # uirapuru_acquire not on path; logging is optional here
 
-    registry = _build_registry(str(db_url) if db_url else None)
+    registrar: RunRegistrarPort | None = None
+    catalog_note = "not registered (--no-register)"
+    if not args.no_register:
+        registrar, catalog_note = _build_registrar(merged["catalog"], log=log)
     if cfg.get("transport") == "unix":
         receiver: StreamReceiverPort = UnixStreamReceiver(
             buffer_size=int(cfg.get("buffer_size") or (1 << 26))
@@ -160,9 +209,11 @@ def main(argv: list[str] | None = None) -> int:
         nchannels=int(cfg.get("nchannels") or 1024),
         beams=int(cfg.get("beams") or 1),
         bands=int(cfg.get("bands") or 1),
-        registry=registry,
+        registrar=registrar,
         observer=observer,
         calibration_mode=str(cfg.get("calibration_mode") or "sky"),
+        source=SourceKind(str(cfg["source"])) if cfg.get("source") else None,
+        stream_transport=StreamTransport(str(cfg.get("transport") or "udp")),
         flush_interval=int(cfg["flush_interval"]) if cfg.get("flush_interval") else None,
         compression=str(cfg["compression"]) if cfg.get("compression") else None,
         log=log,
@@ -179,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     # the unix transport addresses the controller by socket path
     bind_host = str(cfg.get("unix_socket") or cfg.get("bind_host") or "127.0.0.1")
     bind_port = 0 if cfg.get("transport") == "unix" else int(cfg.get("bind_port") or 9000)
-    count = record_stream(
+    result = record_stream(
         receiver,
         sink,
         host=bind_host,
@@ -189,7 +240,20 @@ def main(argv: list[str] | None = None) -> int:
         stop_event=stop_event,
         log=log,
     )
-    print(f"recorded {count} frames -> {args.output}")
+    print(f"recorded {result.frames} frames -> {args.output}")
+    print(f"catalog: {catalog_note}")
+    if result.registration_error is not None:
+        # the file is complete and valid: a catalog failure is reported, not
+        # turned into a lost recording
+        print(
+            f"catalog: registration FAILED: {result.registration_error}",
+            file=sys.stderr,
+        )
+        print(
+            "catalog: the SDHDF file is complete; record the run with "
+            "'uirapuru-catalog run open/close' or retry",
+            file=sys.stderr,
+        )
     return 0
 
 
