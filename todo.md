@@ -95,8 +95,10 @@ registers:
 - [x] Portabilidade do `progska.so`: **resolvido** com `make progska_portable` — compila a
       extensão e o executável contra o sysroot 2.17 do conda-forge, então o binário só
       exige GLIBC_2.2.5/2.14 e roda em qualquer host com glibc ≥ 2.17 (validado na
-      bingo-02, onde o compilado localmente falhava com `GLIBC_2.33 not found`). Falta
-      rodar o alvo na bingo-02 e reimplantar o venv de campo.
+      bingo-02, onde o compilado localmente falhava com `GLIBC_2.33 not found`).
+      **Venv de campo da bingo-01 já atualizado** (`progska.so` passou de GLIBC_2.33 para
+      2.14 e `bin/progska` de 2.34 para 2.14; backups em `*.pre-portable`). Falta
+      reimplantar o mesmo na bingo-02.
       Alternativa manual: `gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. _progska.c progska.c th.c netc.c -o progska.so -lpthread`
       — nunca canalizar o `gcc` para `| head` (SIGPIPE mata o build). Ver
       `docs/howtos/makefile-targets.md#progska`.
