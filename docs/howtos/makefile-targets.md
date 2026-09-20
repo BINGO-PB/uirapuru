@@ -40,20 +40,65 @@ novo deve declarar o próprio `.PHONY` (`AGENTS.md` §9).
 | `progska_build` | compila o `progska` (`repositories/casperfpga/progska`) |
 | `progska_install` | compila e instala o `progska` no `bin/` do venv |
 | `progska_clean` | remove os artefatos de build do `progska` (binário e `*.o`) |
+| `progska_sysroot` | cria o ambiente de compilação portátil (`venvs/progska-sysroot`: sysroot 2.17 + gcc do conda-forge + libxcrypt) |
+| `progska_portable` | compila `progska.so` e `progska` contra o sysroot e instala no venv — binários que rodam em qualquer host com glibc ≥ 2.17 |
 | `casperfpga27_clean` | remove o venv |
 | `py27_clean` | remove o venv **e** o ambiente semente do Python 2.7 |
 | `all` | equivale a `skarab_py27_venv` |
 
 ### progska {#progska}
 
-O `progska.so` é uma extensão C ligada à `libc` do host: **um binário copiado de
-outra máquina falha** com erro de versão do GLIBC. Compile no destino:
+O `progska.so` (extensão Python) e o binário `progska` ficam ligados à `libc` de
+quem os compila: **um binário copiado de outra máquina falha** com erro de
+versão do GLIBC. Compilado na bingo-01 (glibc 2.39), o `.so` exige
+**GLIBC_2.33** — a 2.33 passou a exportar `fstat` como símbolo real — e **não
+carrega na bingo-02** (glibc 2.31):
 
-```bash
-make progska_install          # PREFIX aponta para o bin/ do venv, nunca /usr/local
+```
+ImportError: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.33' not found
+(required by .../casperfpga/progska.so)
 ```
 
-Se precisar compilar à mão (fontes em `repositories/casperfpga/progska`):
+### Compilar para rodar em todas as máquinas
+
+`make progska_portable` compila contra o **sysroot 2.17** do conda-forge, com o
+compilador do próprio conda, e instala os dois artefatos no venv:
+
+```bash
+make progska_portable
+#   ambiente : venvs/progska-sysroot                 (criado na 1ª vez, ~600 MB)
+#   compilador: venvs/progska-sysroot/bin/x86_64-conda-linux-gnu-cc
+#   instalado: site-packages/casperfpga/progska.so e bin/progska
+#   GLIBC exigido (limite do sysroot: 2.17):
+#     progska.so   GLIBC_2.2.5 GLIBC_2.14
+#     progska      GLIBC_2.2.5 GLIBC_2.14
+```
+
+Medido em 2026-09-20: o `.so` assim compilado **importa na bingo-02 (glibc
+2.31)**, onde o compilado localmente falha, e o executável roda e imprime seu
+`usage`. O resultado vale para qualquer host com **glibc ≥ 2.17**.
+
+Duas armadilhas que o alvo já resolve, caso você compile à mão:
+
+- o sysroot do conda-forge **não tem `crypt.h`** (o `crypt` saiu da glibc e
+  virou `libxcrypt`): o ambiente instala o `libxcrypt` e o `-I` aponta para ele;
+- o GCC 15 trata `implicit-function-declaration` como **erro** e o
+  `_progska.c` chama `main` sem protótipo: a compilação usa `-std=gnu89`.
+
+Variáveis: `PROGSKA_GLIBC` (padrão `2.17`), `PROGSKA_SYSROOT_ENV` (padrão
+`venvs/progska-sysroot`), `PROGSKA_CONDA` (padrão: o `mamba`/`conda` do `PATH`).
+
+### As alternativas
+
+```bash
+make progska_install          # compila no host atual (PREFIX no bin do venv, nunca /usr/local)
+```
+
+Sem conda, compile **na máquina mais antiga** disponível: a compatibilidade da
+glibc é para frente, então um binário feito na bingo-02 (glibc 2.31) roda na
+bingo-01 (2.39) — o contrário não.
+
+À mão (fontes em `repositories/casperfpga/progska`):
 
 ```bash
 gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. \
@@ -180,6 +225,9 @@ aparecem nas seções acima.
 | `SUDO` | `sudo` | como os alvos de rede obtêm root |
 | `SESSION_*` | ver acima | parâmetros da sessão automatizada |
 | `DOCS_VENV` | `venvs/docs` | ambiente da documentação |
+| `PROGSKA_GLIBC` | `2.17` | glibc mínima que o `progska_portable` garante (o sysroot do conda-forge) |
+| `PROGSKA_SYSROOT_ENV` | `venvs/progska-sysroot` | ambiente com o sysroot e o compilador do conda |
+| `PROGSKA_CONDA` | `mamba`/`conda` do `PATH` | quem cria o ambiente do sysroot |
 
 ## Receitas
 

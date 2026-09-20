@@ -36,8 +36,10 @@ make help                # every target, grouped by concern
   (`make pipeline_stats`) before going near a real board.
 - Python 2.7 sources must stay ASCII-pure and free of Python-3-only syntax —
   `AGENTS.md` §7 lists exactly what is forbidden and where.
-- `progska.so` is built against the target machine's C library; rebuild it per
-  host instead of copying the binary between machines (`make progska_install`).
+- `progska.so` is built against the target machine's C library; do not copy
+  the binary between machines. `make progska_portable` builds it against the
+  conda-forge sysroot 2.17 (runs on any host with glibc ≥ 2.17) and installs
+  it in the venv; `make progska_install` just rebuilds it on the local host.
 
 ### Applications — Python 3.11+
 

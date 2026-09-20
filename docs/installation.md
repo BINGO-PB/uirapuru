@@ -53,8 +53,10 @@ These cost time once; they are worth reading before a rebuild.
   (`make progska_install` does): the upstream default is `/usr/local`, which
   installs into the system instead of the venv.
 - **`progska.so` is built against the host C library.** Copying it between
-  machines fails with a GLIBC version error; rebuild it on the target host
-  (see [Make targets](howtos/makefile-targets.md#progska)).
+  machines fails with a GLIBC version error: build it with
+  `make progska_portable` (against the conda-forge sysroot 2.17, so it runs on
+  any host with glibc ≥ 2.17) or rebuild it on the target host — see
+  [Make targets](howtos/makefile-targets.md#progska).
 
 ## Instrument network
 

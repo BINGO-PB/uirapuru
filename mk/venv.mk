@@ -9,8 +9,24 @@ PY27_SEED_DIR     := $(VENVS_DIR)/py27-seed
 
 SETUP_SCRIPT := $(SCRIPTS_DIR)/setup_casperfpga27_venv.sh
 
+# --------------------- progska portatil (sysroot do conda) -------------------
+#  O `progska.so` e o binario `progska` ficam ligados a libc do host que os
+#  compilou. Compilando na bingo-01 (glibc 2.39) o .so exige GLIBC_2.33 (o
+#  `fstat` virou simbolo real na 2.33) e nao carrega na bingo-02 (glibc 2.31):
+#  `ImportError: libc.so.6: version 'GLIBC_2.33' not found`.
+#  Estes alvos compilam contra o sysroot 2.17 do conda-forge com o compilador
+#  do proprio conda, e o resultado roda em qualquer host com glibc >= 2.17.
+PROGSKA_SYSROOT_ENV ?= $(VENVS_DIR)/progska-sysroot
+PROGSKA_GLIBC       ?= 2.17
+PROGSKA_CONDA       ?= $(shell command -v mamba || command -v conda || echo conda)
+PROGSKA_CC          := $(PROGSKA_SYSROOT_ENV)/bin/x86_64-conda-linux-gnu-cc
+PROGSKA_PY2_INC     := $(PY27_SEED_DIR)/include/python2.7
+PROGSKA_PKG_DIR     := $(CASPERFPGA27_VENV)/lib/python2.7/site-packages/casperfpga
+PROGSKA_INPLACE_SO  := $(CASPERFPGA_REPO)/src/progska.so
+
 .PHONY: skarab_py27_venv py27_venv \
         progska_build progska_install progska_clean \
+        progska_sysroot progska_portable \
         casperfpga27_verify casperfpga27_reinstall casperfpga27_python \
         casperfpga27_info
 
@@ -34,6 +50,47 @@ progska_install: ## Compila e instala o progska no bin do venv (PREFIX=<venv>, n
 
 progska_clean: ## Remove os artefatos de build do progska (binário e *.o)
 	@make -C "$(PROGSKA_DIR)" clean
+
+progska_sysroot: ## Cria o ambiente de compilacao portatil (sysroot 2.17 + gcc do conda-forge)
+	@if [ -x "$(PROGSKA_CC)" ]; then \
+		echo "  ambiente : $(PROGSKA_SYSROOT_ENV) (ja existe)"; \
+	else \
+		echo "  ambiente : $(PROGSKA_SYSROOT_ENV)"; \
+		echo "             sysroot_linux-64=$(PROGSKA_GLIBC) + gcc_linux-64 + libxcrypt (conda-forge)"; \
+		"$(PROGSKA_CONDA)" create -y -p "$(PROGSKA_SYSROOT_ENV)" -c conda-forge \
+			sysroot_linux-64=$(PROGSKA_GLIBC) gcc_linux-64 >/dev/null || exit 1; \
+		"$(PROGSKA_CONDA)" install -y -p "$(PROGSKA_SYSROOT_ENV)" -c conda-forge \
+			libxcrypt >/dev/null || exit 1; \
+	fi
+
+progska_portable: progska_sysroot ## Compila progska.so e progska contra o sysroot (binarios portateis entre hosts)
+	@if [ ! -x "$(CASPERFPGA27_PY)" ]; then \
+		echo "  [erro] venv python2.7 ausente; rode: make skarab_py27_venv"; exit 1; \
+	fi
+	@if [ ! -f "$(PROGSKA_PY2_INC)/Python.h" ]; then \
+		echo "  [erro] headers do Python 2.7 ausentes em $(PROGSKA_PY2_INC)"; exit 1; \
+	fi
+	@set -e; src="$(PROGSKA_DIR)"; \
+	echo "  compilador: $(PROGSKA_CC)"; \
+	"$(PROGSKA_CC)" -std=gnu89 -shared -fPIC -O2 -w \
+		-I"$(PROGSKA_SYSROOT_ENV)/include" -I"$(PROGSKA_PY2_INC)" -I"$$src" \
+		"$$src/_progska.c" "$$src/progska.c" "$$src/th.c" "$$src/netc.c" \
+		-o "$$src/progska.so" -lpthread; \
+	make -C "$$src" clean >/dev/null; \
+	make -C "$$src" CC="$(PROGSKA_CC)" >/dev/null; \
+	install -m 0755 "$$src/progska.so" "$(PROGSKA_INPLACE_SO)"; \
+	if [ -d "$(PROGSKA_PKG_DIR)" ]; then \
+		install -m 0755 "$$src/progska.so" "$(PROGSKA_PKG_DIR)/progska.so"; \
+	else \
+		echo "  [aviso] $(PROGSKA_PKG_DIR) nao existe (rode: make casperfpga27_reinstall)"; \
+	fi; \
+	install -m 0755 "$$src/progska" "$(CASPERFPGA27_VENV)/bin/progska"; \
+	echo "  instalado: site-packages/casperfpga/progska.so e bin/progska"; \
+	echo "  GLIBC exigido (limite do sysroot: $(PROGSKA_GLIBC)):"; \
+	for f in "$$src/progska.so" "$(CASPERFPGA27_VENV)/bin/progska"; do \
+		printf '    %-12s %s\n' "$$(basename $$f)" \
+			"$$(readelf -V "$$f" 2>/dev/null | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tr '\n' ' ')"; \
+	done
 
 # --------------------------- Tarefas do ambiente -----------------------------
 casperfpga27_verify: ## Testa o import do casperfpga/progska e o binário progska do venv
