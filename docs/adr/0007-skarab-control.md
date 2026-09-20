@@ -4,9 +4,9 @@
   `docs/plans/skarab_control.md`, exercised in loopback)
 - **Date:** 2026-09
 - **Deciders:** BINGO collaboration software group (reviewer: LB)
-- **Relates to:** [ADR-0001](0001-hexagonal-architecture.md),
-  [ADR-0002](0002-dual-product-line-sdhdf-27.md),
-  [ADR-0005](0005-acquisition-system.md) — e ao fluxo de controle em
+- **Relates to:** [ADR-0001](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0001-hexagonal-architecture.md),
+  [ADR-0002](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0002-dual-product-line-sdhdf-27.md),
+  [ADR-0005](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0005-acquisition-system.md) — e ao fluxo de controle em
   `Observations/Uirapuru_24h_31082026/skarab_control_flow.md`.
 
 ## Context

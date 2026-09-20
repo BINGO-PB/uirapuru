@@ -900,7 +900,7 @@ def configure_adcs(adcs, slaves, cfg, yb_type):
 
     # O Yellow Block do ADC precisa ser inicializado ANTES de falar com o
     # mezanino: com o YB ainda desabilitado o I2C pode parecer mudo mesmo com o
-    # ADC bom (aconteceu em 2026-09-20 - ver docs/Sessao_aquisicao_UIRAPURU.md).
+    # ADC bom (aconteceu em 2026-09-20 - ver docs/howtos/acquisition-session.md).
     for adc in adcs:
         adc.enable_skarab_adc_dout(False)
 

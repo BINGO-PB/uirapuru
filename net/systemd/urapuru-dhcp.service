@@ -1,6 +1,6 @@
 [Unit]
 Description=DHCP da LAN de instrumentos UIRAPURU (dnsmasq dedicado, 192.168.10.0/24)
-Documentation=file:/share/lbarosi/UIRAPURU/docs/Rede_instrumentos_DHCP.md
+Documentation=file:/share/lbarosi/UIRAPURU/docs/howtos/instrument-network.md
 # A interface precisa JÁ estar configurada com 192.168.10.100/24 (perfil "LAN"
 # do NetworkManager). Como o adaptador USB pode demorar a aparecer no boot, o
 # serviço usa Restart=on-failure e se recupera sozinho.

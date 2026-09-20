@@ -3,7 +3,7 @@
 # TODO — UIRAPURU / SKARAB
 
 Atualizado em **2026-09-20**, depois da sessão de aquisição validada (ver
-`docs/Sessao_aquisicao_UIRAPURU.md`).
+[`docs/howtos/acquisition-session.md`](docs/howtos/acquisition-session.md)).
 
 Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito conhecido
 
@@ -20,7 +20,7 @@ Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito con
       `pipelines/yaml/<design>.yaml` com `registers`, `constants`, `symbolic_values` e
       a análise do script Python do design)
 - [x] Rede de instrumentos: DHCP + NAT em `192.168.10.0/24` → `mk/net.mk`, `net/`,
-      `docs/Rede_instrumentos_DHCP.md`
+      `docs/howtos/instrument-network.md`
 - [x] Script de aquisição enxuto com **contrato JSON** no stdout →
       `pipelines/python/uirapuru_decimation8_1k.py` (`--acquire`, `--stop`, `--stats`)
 - [x] Monitor/cliente UDP de referência (descobre SPEAD, resumo em JSON) →
@@ -74,7 +74,7 @@ registers:
       existem e são testáveis (`--acquire`, `--stop`, `--stats`, `make session`); falta o
       *wrap* do lado do telescope
 - [~] Acesso à SKARAB por 1GbE, 40GbE ou serial `ttyUSB(2+3*n)`: medido e documentado em
-      `docs/Sessao_aquisicao_UIRAPURU.md` (§1 e §5); falta a seção da console serial
+      `docs/howtos/acquisition-session.md` (§1 e §5); falta a seção da console serial
 
 ## Backlog técnico (defeitos e ajustes conhecidos)
 
@@ -98,9 +98,9 @@ registers:
 - [ ] Escada de recuperação de placa travada (sintomas: leitura sempre `0x000F0000`,
       `Wishbone timeout`, `TypeError: 'int' object has no attribute '__getitem__'` no
       ADC): `reset-fw` → `reboot-fpga flash` → power cycle. Registrar o procedimento.
-- [x] Console serial (Microblaze): documentado em `docs/Console_serial_SKARAB.md`
+- [x] Console serial (Microblaze): documentado em `docs/howtos/serial-console.md`
       (conexão, lista de comandos, tabela sintoma→comando e escada de recuperação;
-      linkado do §5 e §7 de `docs/Sessao_aquisicao_UIRAPURU.md`) —
+      linkado do §5 e §7 de `docs/howtos/acquisition-session.md`) —
       comandos úteis (`reset-fw`, `reboot-fpga [flash|sdram]`, `get-mezz-inv`, `if-map`,
       `bounce-link`, `stats`) com o *quando usar* de cada um
 - [ ] Ambientes Python na bingo-02: convivem casperfpga `0.4.4.dev944` (`/bin/python`,

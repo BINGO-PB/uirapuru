@@ -31,6 +31,9 @@ pipelines/**/*_sysgen_error.log
 # --- Sessões automatizadas (mk/session.mk -> data/sessao_<UTC>.json) --------
 data/sessao_*.json
 
+# --- Documentação: site gerado pelo mkdocs (make docs_build) ---------------
+site/
+
 # --- Notebooks / saídas de sessão -------------------------------------------
 **/notebooks/_e2e_data/
 **/notebooks/_stream_data/

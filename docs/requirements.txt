@@ -1,0 +1,7 @@
+# Ambiente de documentação (`make docs_build` / `make docs_serve`).
+# Instalado em venvs/docs pelo alvo `docs_venv` de mk/docs.mk — a documentação
+# cobre as duas metades do repositório, então não pertence a nenhum dos dois
+# projetos Python (cada um tem o seu próprio grupo de dependências de dev).
+
+mkdocs>=1.6,<2
+mkdocs-material>=9.5

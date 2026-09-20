@@ -164,7 +164,8 @@ examples/       uirapuru_control.toml, observation_request.json, observation.tom
   (fases 1–7; scheduler com supervisão/persistência, factory, CLI `run` real
   com sinais/daemon/recovery, `status` real, E2E simulate + serviço SIGTERM).
 - 📘 **Documentação/CI (Fase 8):** ADR-0007 (Skarab Control); guias de
-  operação (`control-quickstart`) e runbook de campo (`field-validation`);
+  operação ([control-plane-quickstart](../howtos/control-plane-quickstart.md)) e
+  runbook de campo ([field-validation](../howtos/field-validation.md));
   seção de API `uirapuru_control` no mkdocstrings; jobs `control` e `docs` no
   CI; smoke do wheel com `uirapuru_control` no release. `mkdocs build` e
   `python -m build` + wheel-smoke validados localmente.

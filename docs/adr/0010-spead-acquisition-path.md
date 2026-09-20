@@ -4,8 +4,8 @@
   exercised end-to-end in loopback with the fake SKARAB)
 - **Date:** 2026-09-15
 - **Deciders:** BINGO collaboration software group (reviewer: LB)
-- **Relates to:** [ADR-0001](0001-hexagonal-architecture.md),
-  [ADR-0005](0005-acquisition-system.md),
+- **Relates to:** [ADR-0001](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0001-hexagonal-architecture.md),
+  [ADR-0005](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0005-acquisition-system.md),
   [ADR-0007](0007-skarab-control.md) — and the item map captured from the
   INAF acquisition system (`Observations/Uirapuru_24h_31082026/`).
 

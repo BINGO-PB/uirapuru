@@ -11,7 +11,7 @@
 #  ficam fixos por reserva (net/reservations.d/).  Nada aqui altera a rede do
 #  campus nem o DNS desta máquina (systemd-resolved continua dono da porta 53).
 #
-#  Documentação: docs/Rede_instrumentos_DHCP.md
+#  Documentação: docs/howtos/instrument-network.md
 # =============================================================================
 
 NET_DIR       := $(ROOT)/net

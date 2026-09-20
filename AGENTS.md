@@ -189,6 +189,12 @@ both sides must stay in the **common subset**.
   are written for the operator on site and for the collaboration's own
   records. New pages under `docs/howtos/` follow the language of the runbook
   they document.
+- **File names are English slugs**, whatever the language of the content: they
+  become URLs in the rendered documentation (`docs/howtos/serial-console.md`,
+  not `docs/howtos/Console_serial_SKARAB.md`). Sections are `docs/`: an entry
+  per section (`index`, `installation`, `quickstart`), plus `howtos/`, `api/`,
+  `design/`, `adr/` and `plans/`. The MkDocs `nav` in `mkdocs.yml` lists every
+  page — a new page is not published until it is added there.
 - `src/` holds the Python 3 projects (one directory per distribution);
   `mk/` + `scripts/` + `pipelines/` + `net/` are the field toolchain;
   `observations/` is the observation record; `docs/` is the documentation.

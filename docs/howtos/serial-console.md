@@ -1,8 +1,8 @@
 # Console serial da SKARAB (CLI do Microblaze)
 
 **Documento:** POP-UIRAPURU-SER-001 (minuta)
-**Complementa:** `docs/Sessao_aquisicao_UIRAPURU.md` (aquisição) e
-`docs/Manual_SKARAB_atualizacao_firmware_ADC (1).md` (POP-SKARAB-ADC-001).
+**Complementa:** [`acquisition-session.md`](acquisition-session.md) (aquisição) e
+[`adc-firmware-update.md`](adc-firmware-update.md) (POP-SKARAB-ADC-001).
 
 A SKARAB pode ser acessada por três caminhos: **1GbE** (controle, `192.168.10.254`),
 **40GbE** (controle + dados, `10.10.20.101`) e a **console serial**. A serial é o único
@@ -97,4 +97,4 @@ help
 3. `reboot-fpga flash` → o ADC voltou a responder/configurar; `make session` passou a
    fechar com **aquisicao ativa + stream chegando** (SPEAD v4) e a receita do INPE
    (`-l 100`) mediu 60,7 MB/s.
-4. Evidências e números completos: `docs/Sessao_aquisicao_UIRAPURU.md` §4.
+4. Evidências e números completos: [`acquisition-session.md`](acquisition-session.md) §4.

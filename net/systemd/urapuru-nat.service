@@ -1,6 +1,6 @@
 [Unit]
 Description=NAT/roteamento da LAN de instrumentos UIRAPURU (192.168.10.0/24 -> enp5s0)
-Documentation=file:/share/lbarosi/UIRAPURU/docs/Rede_instrumentos_DHCP.md
+Documentation=file:/share/lbarosi/UIRAPURU/docs/howtos/instrument-network.md
 After=network-online.target NetworkManager.service docker.service
 Wants=network-online.target
 ConditionPathExists=/usr/local/sbin/urapuru-nat.sh

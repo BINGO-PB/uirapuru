@@ -1,0 +1,86 @@
+# =============================================================================
+#  mkdocs.yml — site da documentação do UIRAPURU
+#  ---------------------------------------------------------------------------
+#  Alvos do Makefile que usam este arquivo (mk/docs.mk):
+#      make docs_build   # constrói ./site
+#      make docs_serve   # pré-visualização com recarregamento automático
+#      make docs_clean   # remove ./site e o venv venvs/docs
+#
+#  Convenção: as páginas de projeto são em inglês e os runbooks de campo em
+#  português (ver AGENTS.md §9 e docs/howtos/index.md).
+# =============================================================================
+
+site_name: UIRAPURU
+site_description: >-
+  Software do radiotelescópio Uirapuru (BINGO-PB): toolchain de campo
+  SKARAB/CASPER e as aplicações de observação.
+repo_url: https://github.com/BINGO-PB/uirapuru
+copyright: MIT — BINGO Collaboration
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: pt
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.expand
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: cyan
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: cyan
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search:
+      lang: [pt, en]
+
+nav:
+  - Introduction: index.md
+  - Installation: installation.md
+  - Quick Start: quickstart.md
+  - How-tos:
+      - howtos/index.md
+      - Control plane: howtos/control-plane-quickstart.md
+      - Sessão de aquisição: howtos/acquisition-session.md
+      - Teste do stream UDP: howtos/udp-stream-test.md
+      - Console serial da SKARAB: howtos/serial-console.md
+      - Rede de instrumentos (DHCP/NAT): howtos/instrument-network.md
+      - Atualização do firmware do ADC: howtos/adc-firmware-update.md
+      - Validação em campo: howtos/field-validation.md
+      - Alvos do Makefile: howtos/makefile-targets.md
+  - API: api/index.md
+  - Design considerations:
+      - design/index.md
+      - ADR-0007 Skarab control: adr/0007-skarab-control.md
+      - ADR-0010 SPEAD acquisition path: adr/0010-spead-acquisition-path.md
+      - ADR-0011 Catalog data model: adr/0011-catalog-data-model.md
+  - Plans:
+      - Estado do ecossistema de controle: plans/uirapuru_control_status.md
+      - Controle da SKARAB (fases): plans/skarab_control.md
+      - Notebook E2E: plans/e2e_notebook.md

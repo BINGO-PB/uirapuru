@@ -5,7 +5,7 @@
 #  UDP no destino que o design usa, executa a aquisição e junta os dois
 #  resultados num relatório JSON (data/sessao_<UTC>.json).
 #
-#  Ver docs/Sessao_aquisicao_UIRAPURU.md para o procedimento completo,
+#  Ver docs/howtos/acquisition-session.md para o procedimento completo,
 #  evidências do ensaio de 2026-09-20 e diagnóstico de falhas.
 #
 #  Variáveis (podem ser sobrescritas na linha de comando):
