@@ -92,9 +92,14 @@ registers:
 - [ ] 🐞 `scripts/inpe_verify.py`: a sonda de I2C roda **antes** de inicializar o yellow
       block do ADC e pode dar "mudo" com o ADC bom (no `uirapuru_decimation8_1k.py` já foi
       movida para depois do `enable_skarab_adc_dout(False)` e virou aviso)
-- [ ] Portabilidade do `progska.so`: recompilar no host de destino
-      (`gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. _progska.c progska.c th.c netc.c -o progska.so -lpthread`)
-      — nunca canalizar o `gcc` para `| head` (SIGPIPE mata o build)
+- [x] Portabilidade do `progska.so`: **resolvido** com `make progska_portable` — compila a
+      extensão e o executável contra o sysroot 2.17 do conda-forge, então o binário só
+      exige GLIBC_2.2.5/2.14 e roda em qualquer host com glibc ≥ 2.17 (validado na
+      bingo-02, onde o compilado localmente falhava com `GLIBC_2.33 not found`). Falta
+      rodar o alvo na bingo-02 e reimplantar o venv de campo.
+      Alternativa manual: `gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. _progska.c progska.c th.c netc.c -o progska.so -lpthread`
+      — nunca canalizar o `gcc` para `| head` (SIGPIPE mata o build). Ver
+      `docs/howtos/makefile-targets.md#progska`.
 - [ ] Escada de recuperação de placa travada (sintomas: leitura sempre `0x000F0000`,
       `Wishbone timeout`, `TypeError: 'int' object has no attribute '__getitem__'` no
       ADC): `reset-fw` → `reboot-fpga flash` → power cycle. Registrar o procedimento.
@@ -160,12 +165,21 @@ help
 
 
 - [ ] Vamos fazer o wiring de uirapuru-telescope com o conteúdo do repo
-- [ ] fazer uma limpeza em arquivos desnecessários ou legados, deixando o repo em estado limpo
-- [ ] Acrescentar os arquivos obrigatórios de repo, readme, licence, contributing, manifest
+- [x] fazer uma limpeza em arquivos desnecessários ou legados, deixando o repo em estado limpo
+      (`docs/x.yaml` era uma geração órfã do `make fpg_doc`; o `.docx` do manual foi para
+      `assets/docs/`; caches e `*.pyc` efêmeros removidos; `site/` do mkdocs ignorado)
+- [x] Acrescentar os arquivos obrigatórios de repo, readme, licence, contributing, manifest
+      → `README.md`, `LICENSE` (MIT, com o escopo do material de terceiros),
+      `CONTRIBUTING.md`, `AGENTS.md` (citado em 10 lugares e **inexistente** no repo) e
+      `MANIFEST.in`
 - [ ] uirapuru-catalog deve receber configuração do banco de dados, que está rodando como container de bingo-01
-- [ ] Avaliar possibilidade de compilar progska em bingo-01 com GLIB vindo de conda environment para garantir funcionalidade em todas as máquinas
-- [ ] Estruturar DOCS para que contenha seções: Introduction, Installation, Quick Start, HowTos, API e Design Considerations
-- [ ] Documentare alvos do makefile
-- [ ] Documentar teste udp
+- [x] Avaliar possibilidade de compilar progska em bingo-01 com GLIB vindo de conda environment para garantir funcionalidade em todas as máquinas
+      → sim: `make progska_portable` (sysroot `2.17` do conda-forge + `libxcrypt`);
+      validado na bingo-02 — ver `docs/howtos/makefile-targets.md#progska`
+- [x] Estruturar DOCS para que contenha seções: Introduction, Installation, Quick Start, HowTos, API e Design Considerations
+      → site MkDocs (`mkdocs.yml`, `make docs_build`/`docs_serve`), runbooks em
+      `docs/howtos/`, páginas de API e de design em `docs/api/` e `docs/design/`
+- [x] Documentar alvos do makefile → `docs/howtos/makefile-targets.md` (alvos, variáveis e receitas)
+- [x] Documentar teste udp → `docs/howtos/udp-stream-test.md`
 - [ ] MVP: criar pasta /observations/first_run com todos os arquivos de configuração necessários, realizar uma observação com fpg inpe_decimation (copiado e renomeado como first_run_dec8_1k.fpg) com registro completo dos dados de uirapuru_catalog, recepção de dados por cliente spead, geração de hdf5 e registro no banco de dados.
 - [ ] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
