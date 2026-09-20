@@ -1,0 +1,601 @@
+# ADR-0011 — Telescope catalog data model (traceability of scientific products)
+
+- **Status:** proposed — awaiting review (2026-09-20)
+- **Date:** 2026-09-20
+- **Deciders:** Uirapuru/BINGO software group
+- **Relates to:** [ADR-0004](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0004-database-access-layer.md)
+  (database access layer, engine side), ADR-0007, ADR-0010,
+  [database-access guide](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/user-guide/database-access.md),
+  `docs/plans/` (project plans), `todo.md` (hardware inventory + session evidence).
+
+## Context
+
+The catalog that today lives in `bingo_sdhdf_files` (models
+`project` / `users` / `observations` / `observation_users`, plus a
+`products` TEXT column) was written before the hardware side existed. It is not
+enough to guarantee the traceability of the scientific products of a radio
+telescope, for three reasons:
+
+1. **It loses provenance.** `ProductDraft` carries `kind`, `name`, `path`,
+   `sha256` and `size_bytes`; the adapter stores only `kind:path` as text. The
+   hash and the size computed by `bingo_sdhdf_files.application.run` are
+   discarded, so a product cannot be verified, located or referenced by content.
+2. **It has no hardware side.** A SKARAB observation is defined by a *triple* —
+   bitstream (`.fpg`), register map (the YAML generated from the bitstream) and
+   control script (`pipelines/python/*.py`) — plus the runtime configuration
+   (`.config.yaml`) and what the board actually reported (`data/sessao_*.json`).
+   None of that is representable today.
+3. **It is owned by the wrong project.** The SDHDF file *format* is a
+   cross-telescope contract; the inventory (site, antennas, receivers,
+   backends, firmware) is site-specific. Keeping the catalog inside the engine
+   distribution makes one project carry the vocabulary of the other.
+
+Already available and reusable (this ADR builds on it, it does not replace it):
+
+| Artifact | Provenance it already carries |
+|---|---|
+| `pipelines/yaml/<design>.yaml` | `file.sha256`/`md5`, `size_bytes`, `design.hw_sys`, `yellow_blocks`, `checksums.md5_bitstream`, `git.*`, `generated_at`, `registers{access,width,default}` |
+| `observation.toml` | the *intent* of the session (plan): device profile, source, transport, observation series, mezzanine, channels |
+| `<design>.config.yaml` | the *intended* backend configuration (ADC, DDC, decimation, SPEAD, registers) |
+| `data/sessao_<UTC>.json` | the *actual* outcome (`exit_code`, `adc_configured`, `ddc_centre_freq_hz`, SPEAD destinations, `acc_cnt`, packets, rate, warnings) |
+| SDHDF `configuration/controller_configuration` | control-side versions (host/OS/kernel/CPU/Python/GCC + `ACQUISITION_SOFTWARE_{NAME,VERSION,HASH}` + libraries) |
+| SDHDF `metadata/history` | per-flush provenance inside the file |
+
+## Decision
+
+### 1. Ownership and dependency rule
+
+- **SDHDF engine** (`bingo_sdhdf`) owns the *format* and the file's
+  self-description. It never knows about a database.
+- **Catalog** (this ADR) owns *inventory, people, executions and products*. It
+  lives in the **UIRAPURU** repository, decoupled from the telescope
+  applications.
+- **Versioned artifacts** (`.fpg`, register YAML, config YAML, control script)
+  are the *definition*: the catalog stores a reference **plus a content hash**,
+  never a copy that can drift.
+- Dependency direction: `catalog -> bingo_sdhdf` (to read metadata), never the
+  reverse. Consumers (`uirapuru_record`, presentation) depend on the catalog,
+  not on its storage.
+
+**Fact-ownership rule.** No catalog column duplicates a fact that already lives
+in the SDHDF file unless it is (a) a search key, or (b) an explicitly marked
+**derived cache** anchored to the file hash and refreshable by
+`catalog verify`. ALT/AZ and the file hash are stored in both places — the file
+is authoritative, the catalog copy is cache (see §6).
+
+### 2. Bounded contexts
+
+```
+A. FACILITY / INVENTORY      site, facility, antenna, feed, receiver, backend, host
+B. MODE DEFINITIONS          firmware_image, register_map, control_software,
+   (immutable, hashed)       config_profile, backend_mode, backend_mode_profile
+C. PEOPLE & PLANNING         person, account, project, membership,
+                             observation_request, procedure
+D. EXECUTION                 session_run, run_pass, runtime_snapshot,
+                             session_report, pointing, software_environment
+E. PRODUCTS & PROVENANCE     product, product_location, product_lineage,
+                             pipeline_run, pipeline_run_io, calibration,
+                             release, release_product
+```
+
+Vocabulary disambiguation (the word "mode" is overloaded in `observation.toml`):
+
+| TOML / artifact | Catalog |
+|---|---|
+| `[acquisition] device_profile = "uirapuru_decimation8_1k"` | `backend_mode` (firmware + register map + script) |
+| `[acquisition] source = "bram"|"spead"` | `run_pass.source` (recorded per pass) |
+| `[[observations]] mode = "sky"|"hot"` | `run_pass.kind` |
+| `CALIBRATION_MODE` in the SDHDF file | `session_run.calibration_mode` + per-pass value |
+
+### 3. Model — facility and inventory
+
+```sql
+CREATE TABLE site (
+  site_id       serial PRIMARY KEY,
+  name          text NOT NULL UNIQUE,
+  latitude_deg  double precision NOT NULL,      -- +N, WGS84
+  longitude_deg double precision NOT NULL,      -- +E
+  elevation_m   double precision NOT NULL,
+  timezone      text NOT NULL,                  -- IANA, e.g. 'America/Fortaleza'
+  datum         text NOT NULL DEFAULT 'WGS84',
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE facility (
+  facility_id serial PRIMARY KEY,
+  site_id     int NOT NULL REFERENCES site(site_id) ON DELETE RESTRICT,
+  name        text NOT NULL UNIQUE,             -- 'Uirapuru', 'BINGO'
+  kind        text NOT NULL,                    -- telescope | array | outrigger
+  description text,
+  active      boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE antenna (
+  antenna_id   serial PRIMARY KEY,
+  facility_id  int NOT NULL REFERENCES facility(facility_id) ON DELETE CASCADE,
+  name         text NOT NULL,                   -- 'UIRAPURU-3.2'
+  mount_type   text,                            -- fixed (transit) | alt-az | equatorial
+  aperture_m   double precision,
+  feed_count   int,
+  commissioned_at date, decommissioned_at date,
+  notes        text,
+  UNIQUE (facility_id, name)
+);
+
+CREATE TABLE feed (
+  feed_id     serial PRIMARY KEY,
+  antenna_id  int NOT NULL REFERENCES antenna(antenna_id) ON DELETE CASCADE,
+  label       text NOT NULL,                    -- 'beam_0' / 'feed_03'
+  position_x_m double precision, position_y_m double precision,
+  active      boolean NOT NULL DEFAULT true,
+  UNIQUE (antenna_id, label)
+);
+
+CREATE TABLE receiver (
+  receiver_id  serial PRIMARY KEY,
+  facility_id  int NOT NULL REFERENCES facility(facility_id) ON DELETE CASCADE,
+  antenna_id   int REFERENCES antenna(antenna_id) ON DELETE SET NULL,
+  name         text NOT NULL,                   -- 'UIRAPURU_REC_01'
+  band_label   text,                            -- 'band_0'
+  polarisation_type text,                       -- 'XRYR' | 'XXYY' | single
+  n_feeds      int, n_polarisations int,
+  tsys_k       double precision,
+  diagram_path text, diagram_sha256 text,       -- DIAGRAM_FILE / DIAGRAM_HASH
+  valid_from   timestamptz, valid_to timestamptz,
+  UNIQUE (facility_id, name, valid_from)
+);
+
+CREATE TABLE backend (
+  backend_id   serial PRIMARY KEY,
+  facility_id  int NOT NULL REFERENCES facility(facility_id) ON DELETE CASCADE,
+  name         text NOT NULL,                   -- 'skarab_01'
+  model        text,                            -- Skarab | USRP | Callisto | SDR | Other
+  serial       text,
+  hw_platform  text,                            -- xc7vx690t
+  adc_variant  text,                            -- 'adc' | 'ddc'
+  connection_type text,                         -- 1GbE | 40GbE | serial | PCIe
+  notes        text,
+  UNIQUE (facility_id, name)
+);
+
+CREATE TABLE host (
+  host_id      serial PRIMARY KEY,
+  facility_id  int NOT NULL REFERENCES facility(facility_id) ON DELETE CASCADE,
+  hostname     text NOT NULL,
+  role         text NOT NULL,                   -- control | acquisition | storage | monitor
+  ip_1gbe      text, ip_40gbe text, mac text, serial_device text,
+  os           text, notes text,
+  UNIQUE (hostname)
+);
+```
+
+Indexes: `antenna(facility_id)`, `feed(antenna_id)`, `receiver(facility_id)`,
+`backend(facility_id)`, `host(facility_id)`.
+
+### 4. Model — mode definitions (FPG × register map × script)
+
+```sql
+CREATE TABLE firmware_image (
+  firmware_id  serial PRIMARY KEY,
+  name         text NOT NULL,                   -- design name inside the .fpg
+  path         text NOT NULL,
+  sha256       text NOT NULL UNIQUE,            -- content address
+  md5          text, size_bytes bigint,
+  interface_version int,
+  hw_sys       text,                            -- 'SKARAB:xc7vx690t'
+  yellow_blocks jsonb, checksums jsonb, design jsonb, git jsonb,
+  register_doc_generated_at timestamptz,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (name, sha256)
+);
+
+CREATE TABLE register_map (            -- pipelines/yaml/<design>.yaml (generated)
+  register_map_id serial PRIMARY KEY,
+  firmware_id  int NOT NULL UNIQUE REFERENCES firmware_image(firmware_id) ON DELETE CASCADE,
+  path         text NOT NULL, sha256 text NOT NULL,
+  generator    text, generated_at timestamptz,
+  register_count int, registers jsonb, constants jsonb, symbolic_values jsonb,
+  python_script jsonb                           -- registers_missing_in_fpg / inconsistencies
+);
+
+CREATE TABLE control_software (        -- pipelines/python/*.py (py2.7 + casperfpga)
+  software_id  serial PRIMARY KEY,
+  name         text NOT NULL, path text NOT NULL, sha256 text NOT NULL,
+  version      text, python_version text,       -- '2.7'
+  contract     jsonb,                            -- the JSON stdout contract (--acquire/--stop/--stats)
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (name, sha256)
+);
+
+CREATE TABLE config_profile (          -- <design>.config.yaml
+  profile_id   serial PRIMARY KEY,
+  name         text NOT NULL UNIQUE,            -- 'uirapuru_decimation8_1k'
+  path         text NOT NULL, sha256 text NOT NULL,
+  values       jsonb NOT NULL,                  -- skarab/fpg/adc/spead/registers
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE backend_mode (            -- replaces [acquisition] device_profile
+  mode_id      serial PRIMARY KEY,
+  facility_id  int NOT NULL REFERENCES facility(facility_id) ON DELETE CASCADE,
+  name         text NOT NULL,                    -- 'uirapuru_decimation8_1k'
+  firmware_id  int NOT NULL REFERENCES firmware_image(firmware_id) ON DELETE RESTRICT,
+  register_map_id int NOT NULL REFERENCES register_map(register_map_id) ON DELETE RESTRICT,
+  control_software_id int NOT NULL REFERENCES control_software(software_id) ON DELETE RESTRICT,
+  backend_model text,                            -- which backend family it targets
+  defaults     jsonb,                            -- acc_len, decimation, n_fft, integration, ddc
+  description  text,
+  UNIQUE (facility_id, name)
+);
+
+CREATE TABLE backend_mode_profile (
+  mode_id     int NOT NULL REFERENCES backend_mode(mode_id) ON DELETE CASCADE,
+  profile_id  int NOT NULL REFERENCES config_profile(profile_id) ON DELETE CASCADE,
+  PRIMARY KEY (mode_id, profile_id)
+);
+```
+
+A `backend_mode` is exactly the triple the operator must guarantee is coherent;
+`catalog verify` checks that the three hashes recorded for a run are the ones
+the mode declares (detects "someone edited the YAML/script after the fact").
+
+### 5. Model — people and planning
+
+```sql
+CREATE TABLE person (                  -- scientific identity (authorship)
+  person_id    serial PRIMARY KEY,
+  full_name    text NOT NULL,
+  email        text, orcid text, institution text, stage text,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE account (                 -- access identity (OS user / GUI login)
+  account_id   serial PRIMARY KEY,
+  person_id    int NOT NULL REFERENCES person(person_id) ON DELETE RESTRICT,
+  username     text NOT NULL UNIQUE,            -- login
+  os_user      text UNIQUE,                     -- machine identity (authorize_machine)
+  password_hash text,                           -- PBKDF2, never plain text
+  role         text NOT NULL DEFAULT 'scientist',  -- operator|scientist|admin
+  active       boolean NOT NULL DEFAULT true,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_login_at timestamptz
+);
+
+CREATE TABLE project (
+  project_id   serial PRIMARY KEY,
+  code         text NOT NULL UNIQUE,            -- maps to primary_header.PROJECT_ID ('BS-001')
+  name         text NOT NULL,
+  description  text, pi text, team text,
+  active       boolean NOT NULL DEFAULT true,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE membership (
+  project_id  int NOT NULL REFERENCES project(project_id) ON DELETE CASCADE,
+  person_id   int NOT NULL REFERENCES person(person_id) ON DELETE CASCADE,
+  role        text,                             -- pi | co-i | operator | student
+  PRIMARY KEY (project_id, person_id)
+);
+
+CREATE TABLE observation_request (     -- the approved plan (observation.toml snapshot)
+  request_id   serial PRIMARY KEY,
+  name         text NOT NULL UNIQUE,
+  session_name text,
+  description  text,                            -- the science goal, as written
+  project_id   int REFERENCES project(project_id) ON DELETE SET NULL,
+  requested_by int REFERENCES person(person_id) ON DELETE SET NULL,
+  planned_start timestamptz, planned_end timestamptz,
+  plan_path    text, plan_sha256 text NOT NULL,
+  plan         jsonb NOT NULL,                  -- resolved snapshot, not a path
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE procedure (               -- the pipeline/procedure that processes data
+  procedure_id serial PRIMARY KEY,
+  name         text NOT NULL, version text NOT NULL,
+  kind         text,                            -- calibration | imaging | export | qa
+  repo_url     text, commit_sha text, container_digest text, entrypoint text,
+  hash         text,
+  description  text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (name, version)
+);
+```
+
+### 6. Model — execution
+
+```sql
+CREATE TABLE session_run (             -- one SDHDF file (session)
+  run_id       serial PRIMARY KEY,
+  name         text NOT NULL UNIQUE,
+  session_name text,
+  facility_id  int NOT NULL REFERENCES facility(facility_id) ON DELETE RESTRICT,
+  backend_id   int REFERENCES backend(backend_id) ON DELETE SET NULL,
+  mode_id      int REFERENCES backend_mode(mode_id) ON DELETE SET NULL,
+  request_id   int REFERENCES observation_request(request_id) ON DELETE SET NULL,
+  project_id   int REFERENCES project(project_id) ON DELETE SET NULL,
+  observer_id  int REFERENCES person(person_id) ON DELETE SET NULL,
+  operator_id  int REFERENCES account(account_id) ON DELETE SET NULL,
+  utc_start    timestamptz, utc_end timestamptz,
+  status       text NOT NULL DEFAULT 'planned', -- planned|running|completed|aborted|error
+  calibration_mode text,                        -- final CALIBRATION_MODE of the file
+  -- primary file: the product row is canonical, the columns are a convenience cache
+  sdhdf_product_id int REFERENCES product(product_id) ON DELETE SET NULL,
+  sdhdf_sha256 text, sdhdf_size_bytes bigint, sdhdf_path text,
+  cache_verified_at timestamptz,
+  timebase     jsonb,                           -- {timestamp_scale_hz, ref_clock_hz, sync_time, epoch}
+  n_passes     int,
+  notes        text,
+  -- IVOA ObsCore subset (see §8)
+  obs_id text, obs_collection text, obs_publisher_did text, target_name text,
+  s_ra double precision, s_dec double precision, s_fov double precision,
+  s_resolution double precision, t_min timestamptz, t_max timestamptz,
+  t_exptime double precision, em_min double precision, em_max double precision,
+  pol_states text, instrument_name text, facility_name text,
+  access_url text, access_format text, access_estsize bigint,
+  calib_level smallint NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE run_pass (                -- the [[observations]] series (sky/hot/warm/cold)
+  pass_id      serial PRIMARY KEY,
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  ordinal      int NOT NULL,
+  name         text NOT NULL,
+  kind         text NOT NULL,                   -- sky | hot | warm | cold | noise
+  utc_start    timestamptz, utc_end timestamptz, duration_s double precision,
+  calibration_mode text,
+  source       text,                            -- bram | spead
+  stream_transport text,                        -- udp | unix
+  decimation   int, integration int, n_fft int, n_channels int,
+  description  text,
+  UNIQUE (run_id, ordinal)
+);
+
+CREATE TABLE runtime_snapshot (        -- what was actually written to the board
+  snapshot_id  serial PRIMARY KEY,
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  profile_id   int REFERENCES config_profile(profile_id) ON DELETE SET NULL,
+  profile_sha256 text,
+  resolved     jsonb NOT NULL,                  -- merged defaults < profile < CLI
+  effective    jsonb,                           -- values read back from the board
+  source       text NOT NULL,                   -- merged | device_readback
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE session_report (          -- normalised data/sessao_<UTC>.json
+  report_id    serial PRIMARY KEY,
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  path         text, sha256 text,
+  status       text, exit_code int, error text,
+  adc_configured boolean, ddc_centre_freq_hz double precision,
+  spead_dest_ip text, spead_dest_port int,
+  acc_cnt_first bigint, acc_cnt_second bigint,
+  packets bigint, rate_mb_s double precision,
+  warnings     jsonb, raw jsonb,
+  recorded_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE pointing (                -- plan, log or per-pass summary
+  pointing_id  serial PRIMARY KEY,
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  pass_id      int REFERENCES run_pass(pass_id) ON DELETE CASCADE,
+  feed_id      int REFERENCES feed(feed_id) ON DELETE SET NULL,
+  utc          timestamptz, ra_deg double precision, dec_deg double precision,
+  alt_deg double precision, az_deg double precision, epoch text,
+  source       text NOT NULL,                   -- plan | tracker | file_cache
+  anchor_sha256 text,                           -- file hash this cache was read from
+  verified_at  timestamptz
+);
+
+CREATE TABLE software_environment (    -- control-side versions (cache of the file)
+  env_id       serial PRIMARY KEY,
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  host         text, os text, kernel text, cpu text, python text, gcc text,
+  hdf_version text, numpy_version text, astropy_version text,
+  acquisition_software_id int REFERENCES control_software(software_id) ON DELETE SET NULL,
+  acquisition_software_hash text,
+  other_python jsonb, other_c jsonb,
+  recorded_at  timestamptz NOT NULL DEFAULT now()
+);
+```
+
+Indexes: `session_run(facility_id, utc_start DESC)`, `session_run(project_id)`,
+`session_run(status)`, `run_pass(run_id)`, `pointing(run_id, utc)`,
+`session_report(run_id)`, `runtime_snapshot(run_id)`.
+
+> **Sizing note.** `pointing` must not become a 1 Hz series: for a 24 h
+> drift scan that is ~86k rows per session. Store the *plan* plus periodic
+> samples (default: one row per pass summary, or `every 10 s` for slews) and
+> keep the time series in the file/host, not in the catalog.
+
+### 7. Model — products and provenance
+
+```sql
+CREATE TABLE product (
+  product_id   serial PRIMARY KEY,
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  kind         text NOT NULL,                   -- sdhdf | bitstream | diagram | netcdf | calibration | manifest
+  name         text NOT NULL,
+  path         text NOT NULL,
+  sha256       text NOT NULL,                   -- content address (canonical)
+  size_bytes   bigint,
+  media        text, host text,
+  sdhdf_class  text,                            -- astronomy_data | calibrator_data | ...
+  calib_level  smallint NOT NULL DEFAULT 0,     -- 0 raw, 1 calibrated, 2 advanced, 3 published
+  registered_by int REFERENCES account(account_id) ON DELETE SET NULL,
+  registered_at timestamptz NOT NULL DEFAULT now(),
+  deleted_at   timestamptz,
+  UNIQUE (run_id, kind, path)
+);
+CREATE INDEX product_sha256_idx ON product (sha256);
+CREATE INDEX product_kind_idx ON product (kind);
+CREATE INDEX product_run_idx ON product (run_id);
+
+CREATE TABLE product_location (        -- a product is immutable, its location is not
+  product_id  int NOT NULL REFERENCES product(product_id) ON DELETE CASCADE,
+  host        text NOT NULL, path text NOT NULL, media text,
+  seen_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (product_id, host, path)
+);
+
+CREATE TABLE product_lineage (
+  parent_product_id int NOT NULL REFERENCES product(product_id) ON DELETE CASCADE,
+  child_product_id  int NOT NULL REFERENCES product(product_id) ON DELETE CASCADE,
+  relation     text NOT NULL,                   -- derived_from | calibrated_with
+  pipeline_run_id int,
+  PRIMARY KEY (parent_product_id, child_product_id, relation)
+);
+
+CREATE TABLE pipeline_run (            -- the activity (W3C PROV)
+  pipeline_run_id serial PRIMARY KEY,
+  procedure_id int NOT NULL REFERENCES procedure(procedure_id) ON DELETE RESTRICT,
+  run_id       int REFERENCES session_run(run_id) ON DELETE SET NULL,
+  started_at   timestamptz, finished_at timestamptz,
+  status       text, host text, parameters jsonb,
+  log_path     text, log_sha256 text,
+  created_by   int REFERENCES account(account_id) ON DELETE SET NULL
+);
+
+CREATE TABLE pipeline_run_io (
+  pipeline_run_id int NOT NULL REFERENCES pipeline_run(pipeline_run_id) ON DELETE CASCADE,
+  product_id  int NOT NULL REFERENCES product(product_id) ON DELETE CASCADE,
+  direction   text NOT NULL,                    -- in | out
+  PRIMARY KEY (pipeline_run_id, product_id, direction)
+);
+
+CREATE TABLE calibration (
+  calibration_id serial PRIMARY KEY,
+  kind         text NOT NULL,                   -- hot | warm | cold | noise_diode
+  run_id       int NOT NULL REFERENCES session_run(run_id) ON DELETE CASCADE,
+  pass_id      int REFERENCES run_pass(pass_id) ON DELETE SET NULL,
+  product_id   int REFERENCES product(product_id) ON DELETE SET NULL,
+  t_load_k     double precision, t_ambient_k double precision,
+  valid_from   timestamptz, valid_to timestamptz,
+  notes        text
+);
+
+CREATE TABLE release (                 -- a published set of products (DOI)
+  release_id   serial PRIMARY KEY,
+  name         text NOT NULL UNIQUE,
+  description  text,
+  manifest_sha256 text,
+  doi          text,
+  created_by   int REFERENCES person(person_id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  published_at timestamptz
+);
+
+CREATE TABLE release_product (
+  release_id  int NOT NULL REFERENCES release(release_id) ON DELETE CASCADE,
+  product_id  int NOT NULL REFERENCES product(product_id) ON DELETE CASCADE,
+  PRIMARY KEY (release_id, product_id)
+);
+```
+
+### 8. ObsCore view (interoperability)
+
+`session_run` already carries the ObsCore subset, so the view is a rename
+layer: `access_url` = `file://` path of the SDHDF product (or an `ivo://`
+identifier), `access_format` = `application/x-hdf5`, `access_estsize` in kbyte,
+`em_min`/`em_max` in **metres** (computed from `LOW_FREQUENCY`/`HIGH_FREQUENCY`:
+λ = c/f), `s_fov` from the beam FWHM, `s_resolution` from the smallest
+resolvable element, `pol_states` from `POLARISATION_TYPE`, `calib_level`
+0–3. Served later as an ObsTAP/SIA service without touching the science data.
+
+### 9. Artifact → table mapping
+
+| Source (today) | Destination |
+|---|---|
+| `pipelines/yaml/<design>.yaml` → `firmware.*` | `firmware_image` (+ `register_map`) |
+| same → `registers` / `constants` / `symbolic_values` / `python_script` | `register_map.*` (jsonb) |
+| `pipelines/fpg/<design>.fpg` (content) | `firmware_image.sha256`, `product(kind='bitstream')` |
+| `pipelines/python/<script>.py` | `control_software` (+ `product(kind='script')`) |
+| `pipelines/yaml/<design>.config.yaml` | `config_profile` |
+| `[acquisition] device_profile` (TOML) | `backend_mode.name` |
+| `[acquisition] source/stream_transport/spead_host/port` | `run_pass.source`, `run_pass.stream_transport`, `runtime_snapshot.resolved` |
+| `[[observations]]` series (TOML) | `run_pass` (+ `procedure`-less `session_run.n_passes`) |
+| `[[observations.channels]]`, `mezzanine` | `runtime_snapshot.resolved` (+ `session_run` ObsCore `em_min/em_max`) |
+| `[metadata]` groups (TOML) | SDHDF file (authoritative) → `session_run` cache (project/observer/telescope/receiver/band) |
+| `data/sessao_<UTC>.json` | `session_report` |
+| SDHDF `primary_header` | `session_run` (obs_id, target, t_min/t_max, calib_level, pol_states) |
+| SDHDF `configuration/controller_configuration` | `software_environment` (cache) |
+| SDHDF `beam_parameters.ALT/AZ` | `pointing` (cache, `source='file_cache'`, `anchor_sha256`) |
+| SDHDF file itself | `product(kind='sdhdf')` — canonical hash |
+| `observations.products` TEXT (today) | migrated to `product` rows (§10) |
+
+### 10. Migration
+
+| Phase | Content | Why first |
+|---|---|---|
+| **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + ObsCore view | Replaces `products` TEXT, restores hashes, answers "which products came from which run" |
+| **F2** | `backend, host, firmware_image, register_map, control_software, config_profile, backend_mode, backend_mode_profile` + importer from the generated YAML | Binds FPG ↔ registers ↔ script; `catalog verify` detects drift |
+| **F3** | `runtime_snapshot, session_report, pointing, software_environment` + tz-aware + cache verification | What actually ran, not what was intended |
+| **F4** | calibration, lineage automation, manifest/DOI, netCDF lineage | Scientific provenance of derived products |
+| **F5** | Alembic baseline, `create_all` → `alembic upgrade head`, `db status` comparing **columns** | Today `create_all` never alters an existing table (the S10 `users.name` unique lives only in Python) |
+
+Data migration for an existing catalog: `observations.products` is parsed into
+`product` rows (`kind:path`, `sha256`/`size_bytes` NULL, `calib_level=0`), and
+`observations` becomes a compatibility **view** over `session_run` while the CLI
+and the GUI are ported. Hashes are filled later by `catalog verify --rehash`
+(idempotent, records what it could not verify instead of guessing).
+
+### 11. Consequences
+
+- `bingo_sdhdf_files` (engine repo) keeps the **file service** (create / close /
+  hash / history / init-observation) and defines the `ObservationRegistrarPort`
+  (a `typing.Protocol`); its `adapters/postgres/*`, `db`/`users` CLI commands
+  and the DB dependency leave the project. Without a registrar the file service
+  still works (no-op adapter), so the engine stays standalone.
+- `uirapuru_record` wires the catalog adapter into the record sink (same
+  repository: a direct dependency, no git source needed).
+- The catalog is **facility-scoped**: BINGO becomes a second `facility` row set,
+  not a second database.
+- The GUI (`bingo_sdhdf_catalog`) must not turn the engine repo into a consumer
+  of UIRAPURU. Options, in order of preference: (a) move the GUI next to the
+  catalog; (b) keep it as an HTTP client of the catalog service; (c) accept a
+  cross-repo dependency (not recommended).
+- `account.role` replaces `CatalogSettings.admins` (env kept as bootstrap
+  fallback for the first admin).
+
+### 12. Open items
+
+1. `procedure` vs a full DAG: today the phases are `raw -> calibrated -> netCDF`;
+   a workflow engine is out of scope, `pipeline_run` + `pipeline_run_io` is the
+   minimal activity record.
+2. Pointing granularity (see the sizing note) — decide the sampling policy
+   per `run_pass.kind`.
+3. Whether `product(kind='script')` should exist (the control script as a
+   product of the run) or only as `control_software` referenced by the mode.
+4. Retention/immutability of `runtime_snapshot.effective` when the board does
+   not support read-back (today the design is read back from the loaded FPG).
+5. Data-release policy: DOI/DataCite metadata and the manifest format.
+
+## 13. Implemented in F1 (2026-09-20)
+
+Delivered as the standalone project `src/uirapuru_catalog/` (dist
+`uirapuru-catalog`, CLI `uirapuru-catalog`), with a suite of 27 tests green on
+SQLite and PostgreSQL, `ruff`/`mypy --strict` clean.
+
+Deviations from the DDL above, all deliberate:
+
+| Deviation | Why |
+|---|---|
+| **No `session_run.sdhdf_product_id` FK** | It would make `session_run <-> product` circular, and a circular DDL cannot be created on SQLite (the dev/test backend). The canonical row is `product(run_id, kind='sdhdf')`; the run keeps `sdhdf_*` cache columns, and `register_product`/`set_product_hash`/`close_run` keep them in sync. |
+| **ObsCore stored minimally** | `obs_id` is the run name and `t_min`/`t_max` are `utc_start`/`utc_end`, so only the genuinely new facts are columns; the `obscore` view projects the rest (`obs_publisher_did` is derived from the name). |
+| **`adapters/sql/` instead of `adapters/postgres/`** | SQLite is a first-class backend (dev, tests, a field laptop); naming it `postgres` was already misleading in the previous catalog. |
+| **`site` separate from `facility`** | A facility is an instrument installed at a site; BINGO and Uirapuru are facilities, and only the site carries the geographic parameters. |
+| **`db init` kept next to Alembic** | `create_all` remains convenient for tests and a throw-away database; production uses `db upgrade` (the baseline revision creates the tables *and* the view). |
+| **`verify` never overwrites a mismatch** | A different hash is evidence of drift, not noise: only hashes that were never recorded are filled (`--rehash`). |
+
+Also implemented beyond the F1 minimum: `product_location` (a product is
+immutable, its location is not), `product_lineage` + `pipeline_run` +
+`pipeline_run_io` (the provenance edge and the activity that created it),
+`release`/`release_product`, and the `account.role` that will replace the
+catalog GUI's `admins` configuration.
+
+Still open from §12: pointing sampling (F3), `runtime_snapshot` and
+`session_report` (F3), automatic lineage and DOI/manifest (F4), and the wiring
+of `uirapuru_record` to this catalog instead of `bingo_sdhdf_files`.

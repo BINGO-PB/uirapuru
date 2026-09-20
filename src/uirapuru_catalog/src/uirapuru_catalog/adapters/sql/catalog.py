@@ -1,0 +1,745 @@
+"""src/uirapuru_catalog/src/uirapuru_catalog/adapters/sql/catalog.py
+
+``SqlCatalog`` — the SQL implementation of :class:`CatalogPort`.
+
+Works against PostgreSQL (production) and SQLite (development, tests, a
+standalone field machine); the callers only ever see the port.
+
+Two behaviours are policy, not mechanics, and are therefore implemented here
+once instead of being repeated by every caller:
+
+- **A closed run is delivered data.** ``open_run``/``add_pass`` refuse to touch
+  it, and ``close_run`` refuses to close it again unless ``force=True``. A
+  refused call raises *before* writing anything.
+- **Re-registration merges, never drops.** Registering a product whose
+  ``(run, kind, path)`` already exists updates its hash — the path now holds a
+  new revision — and adds a ``product_location`` row; nothing that was recorded
+  disappears.
+
+# BINGO Collaboration
+# @BINGO-PB
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from sqlalchemy import Engine, func, nullslast
+from sqlmodel import Session, SQLModel, col, select
+
+from uirapuru_catalog.adapters.sql.engine import create_catalog_engine
+from uirapuru_catalog.adapters.sql.models import (
+    Account,
+    Facility,
+    Membership,
+    ObservationRequest,
+    Person,
+    PipelineRun,
+    PipelineRunIo,
+    Procedure,
+    Product,
+    ProductLineage,
+    ProductLocation,
+    Project,
+    RunPass,
+    SessionRun,
+    Site,
+    catalog_table_names,
+)
+from uirapuru_catalog.adapters.sql.views import create_views
+from uirapuru_catalog.domain.enums import (
+    CalibrationLevel,
+    PassKind,
+    ProductKind,
+    Role,
+    RunStatus,
+)
+from uirapuru_catalog.domain.models import (
+    AccountInfo,
+    FacilityInfo,
+    IoDraft,
+    LineageDraft,
+    MembershipDraft,
+    ObsCoreFields,
+    PassDraft,
+    PassInfo,
+    PersonInfo,
+    PipelineRunDraft,
+    PipelineRunInfo,
+    ProcedureInfo,
+    ProductDraft,
+    ProductInfo,
+    ProjectInfo,
+    RequestInfo,
+    RunDraft,
+    RunInfo,
+    SiteInfo,
+)
+from uirapuru_catalog.ports.catalog import RunAlreadyClosedError, UnknownRunError
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    """Normalise ``value`` to an aware UTC datetime (naive input means UTC)."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+class SqlCatalog:
+    """Catalog stored in a SQL database via SQLModel/SQLAlchemy."""
+
+    def __init__(self, database_url: str, *, engine: Engine | None = None) -> None:
+        self._engine = engine if engine is not None else create_catalog_engine(database_url)
+
+    @property
+    def engine(self) -> Engine:
+        """The underlying SQLAlchemy engine (migrations and tests need it)."""
+        return self._engine
+
+    def initialize(self) -> tuple[str, ...]:
+        """Create the tables and views if they do not exist yet."""
+        SQLModel.metadata.create_all(self._engine)
+        create_views(self._engine)
+        return catalog_table_names()
+
+    # --------------------------------------------------------------- inventory
+
+    def ensure_site(
+        self,
+        *,
+        name: str,
+        latitude_deg: float,
+        longitude_deg: float,
+        elevation_m: float,
+        timezone: str,
+    ) -> SiteInfo:
+        """Return the site ``name``, creating it with the given geography."""
+        with Session(self._engine) as session:
+            row = session.exec(select(Site).where(col(Site.name) == name)).first()
+            if row is None:
+                row = Site(
+                    name=name,
+                    latitude_deg=latitude_deg,
+                    longitude_deg=longitude_deg,
+                    elevation_m=elevation_m,
+                    timezone=timezone,
+                )
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            assert row.site_id is not None
+            return SiteInfo(
+                id=row.site_id,
+                name=row.name,
+                latitude_deg=row.latitude_deg,
+                longitude_deg=row.longitude_deg,
+                elevation_m=row.elevation_m,
+                timezone=row.timezone,
+            )
+
+    def ensure_facility(self, *, site_id: int, name: str, kind: str = "telescope") -> FacilityInfo:
+        """Return the facility ``name`` at ``site_id``, creating it if needed."""
+        with Session(self._engine) as session:
+            row = session.exec(select(Facility).where(col(Facility.name) == name)).first()
+            if row is None:
+                row = Facility(site_id=site_id, name=name, kind=kind)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            assert row.facility_id is not None
+            return FacilityInfo(
+                id=row.facility_id, name=row.name, kind=row.kind, site_id=row.site_id
+            )
+
+    # ------------------------------------------------------ people and planning
+
+    def ensure_project(
+        self, *, code: str, name: str, description: str | None = None
+    ) -> ProjectInfo:
+        """Return the project ``code`` (maps to ``PROJECT_ID``), creating it."""
+        with Session(self._engine) as session:
+            row = session.exec(select(Project).where(col(Project.code) == code)).first()
+            if row is None:
+                row = Project(code=code, name=name, description=description)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            assert row.project_id is not None
+            return ProjectInfo(id=row.project_id, code=row.code, name=row.name, active=row.active)
+
+    def ensure_person(
+        self,
+        *,
+        full_name: str,
+        email: str | None = None,
+        institution: str | None = None,
+    ) -> PersonInfo:
+        """Return the person, creating it when the e-mail (or name) is unknown."""
+        with Session(self._engine) as session:
+            row: Person | None = None
+            if email:
+                row = session.exec(select(Person).where(col(Person.email) == email)).first()
+            if row is None:
+                row = session.exec(select(Person).where(col(Person.full_name) == full_name)).first()
+            if row is None:
+                row = Person(full_name=full_name, email=email, institution=institution)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            assert row.person_id is not None
+            return PersonInfo(
+                id=row.person_id,
+                full_name=row.full_name,
+                email=row.email,
+                institution=row.institution,
+            )
+
+    def ensure_account(
+        self,
+        *,
+        person_id: int,
+        username: str,
+        role: Role = Role.SCIENTIST,
+        os_user: str | None = None,
+    ) -> AccountInfo:
+        """Return the access account ``username``, creating it if needed."""
+        with Session(self._engine) as session:
+            row = session.exec(select(Account).where(col(Account.username) == username)).first()
+            if row is None:
+                row = Account(
+                    person_id=person_id, username=username, role=str(role), os_user=os_user
+                )
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            assert row.account_id is not None
+            return AccountInfo(
+                id=row.account_id,
+                username=row.username,
+                person_id=row.person_id,
+                role=Role(row.role),
+                active=row.active,
+                os_user=row.os_user,
+            )
+
+    def ensure_membership(self, draft: MembershipDraft) -> None:
+        """Record (or update) a person's role inside a project."""
+        with Session(self._engine) as session:
+            row = session.get(Membership, (draft.project_id, draft.person_id))
+            if row is None:
+                session.add(
+                    Membership(
+                        project_id=draft.project_id,
+                        person_id=draft.person_id,
+                        role=str(draft.role),
+                    )
+                )
+            else:
+                row.role = str(draft.role)
+            session.commit()
+
+    def ensure_procedure(
+        self,
+        *,
+        name: str,
+        version: str,
+        kind: str | None = None,
+        commit_sha: str | None = None,
+    ) -> ProcedureInfo:
+        """Return the ``(name, version)`` procedure, creating it if needed."""
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(Procedure).where(
+                    col(Procedure.name) == name, col(Procedure.version) == version
+                )
+            ).first()
+            if row is None:
+                row = Procedure(name=name, version=version, kind=kind, commit_sha=commit_sha)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            assert row.procedure_id is not None
+            return ProcedureInfo(
+                id=row.procedure_id,
+                name=row.name,
+                version=row.version,
+                kind=row.kind,
+                commit_sha=row.commit_sha,
+            )
+
+    def ensure_request(
+        self,
+        *,
+        name: str,
+        plan_sha256: str,
+        plan: dict[str, object],
+        session_name: str | None = None,
+        project_id: int | None = None,
+        requested_by: int | None = None,
+    ) -> RequestInfo:
+        """Record the approved plan (a snapshot of the resolved plan)."""
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(ObservationRequest).where(col(ObservationRequest.name) == name)
+            ).first()
+            if row is None:
+                row = ObservationRequest(name=name, plan_sha256=plan_sha256)
+                session.add(row)
+            row.session_name = session_name
+            row.project_id = project_id
+            row.requested_by = requested_by
+            row.plan_sha256 = plan_sha256
+            row.plan = plan
+            session.commit()
+            session.refresh(row)
+            assert row.request_id is not None
+            return RequestInfo(
+                id=row.request_id,
+                name=row.name,
+                plan_sha256=row.plan_sha256,
+                session_name=row.session_name,
+                project_id=row.project_id,
+            )
+
+    # --------------------------------------------------------------- execution
+
+    def open_run(self, draft: RunDraft) -> RunInfo:
+        """Open (or update) the run ``draft.name``; refuse a closed one."""
+        with Session(self._engine) as session:
+            row = _run_row(session, draft.name)
+            if row is None:
+                row = SessionRun(name=draft.name, facility_id=draft.facility_id)
+                session.add(row)
+            elif row.utc_end is not None:
+                raise RunAlreadyClosedError(
+                    f"run {draft.name!r} is closed; a closed run is delivered data"
+                )
+            row.facility_id = draft.facility_id
+            row.session_name = draft.session_name
+            row.project_id = draft.project_id
+            row.request_id = draft.request_id
+            row.observer_id = draft.observer_id
+            row.operator_id = draft.operator_id
+            row.utc_start = _as_utc(draft.utc_start)
+            row.status = str(draft.status)
+            row.calibration_mode = draft.calibration_mode
+            row.plan_sha256 = draft.plan_sha256
+            row.timebase = draft.timebase
+            row.notes = draft.notes
+            if draft.obscore is not None:
+                _apply_obscore(row, draft.obscore)
+            row.updated_at = datetime.now(UTC)
+            session.commit()
+            session.refresh(row)
+            return _run_info(row)
+
+    def set_obscore(self, *, run_name: str, fields: ObsCoreFields) -> RunInfo:
+        """Record the ObsCore fields of a run (typically when the file closes)."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            _apply_obscore(run, fields)
+            run.updated_at = datetime.now(UTC)
+            session.commit()
+            session.refresh(run)
+            return _run_info(run)
+
+    def add_pass(self, *, run_name: str, draft: PassDraft) -> PassInfo:
+        """Append an observing pass to ``run_name``, refusing a closed run."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            if run.utc_end is not None:
+                raise RunAlreadyClosedError(
+                    f"run {run_name!r} is closed; refusing to add a pass to delivered data"
+                )
+            assert run.run_id is not None
+            row = session.exec(
+                select(RunPass).where(
+                    RunPass.run_id == run.run_id, RunPass.ordinal == draft.ordinal
+                )
+            ).first()
+            if row is None:
+                row = RunPass(run_id=run.run_id, ordinal=draft.ordinal, name=draft.name)
+                session.add(row)
+            row.name = draft.name
+            row.kind = str(draft.kind)
+            row.utc_start = _as_utc(draft.utc_start)
+            row.utc_end = _as_utc(draft.utc_end)
+            row.duration_s = draft.duration_s
+            row.calibration_mode = draft.calibration_mode
+            row.source = None if draft.source is None else str(draft.source)
+            row.stream_transport = (
+                None if draft.stream_transport is None else str(draft.stream_transport)
+            )
+            row.decimation = draft.decimation
+            row.integration = draft.integration
+            row.n_fft = draft.n_fft
+            row.n_channels = draft.n_channels
+            row.description = draft.description
+            session.flush()
+            run.n_passes = _count_passes(session, run.run_id)
+            session.commit()
+            session.refresh(row)
+            assert row.pass_id is not None
+            return PassInfo(
+                id=row.pass_id,
+                run_id=run.run_id,
+                ordinal=row.ordinal,
+                name=row.name,
+                kind=PassKind(row.kind),
+            )
+
+    def close_run(
+        self,
+        *,
+        name: str,
+        utc_end: datetime,
+        products: Sequence[ProductDraft],
+        status: RunStatus = RunStatus.COMPLETED,
+        calibration_mode: str | None = None,
+        force: bool = False,
+    ) -> RunInfo:
+        """Close ``name`` and register (merging) its products."""
+        closed_at = _as_utc(utc_end)
+        assert closed_at is not None
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, name)
+            if run.utc_end is not None and not force:
+                raise RunAlreadyClosedError(
+                    f"run {name!r} is already closed; re-register it explicitly (force)"
+                )
+            run.utc_end = closed_at
+            run.status = str(status)
+            if calibration_mode is not None:
+                run.calibration_mode = calibration_mode
+            started = _as_utc(run.utc_start)
+            if started is not None:
+                run.t_exptime = (closed_at - started).total_seconds()
+            recorded = _register_products(session, run, products)
+            for product in recorded:
+                _sync_sdhdf_cache(run, product)
+            run.updated_at = datetime.now(UTC)
+            session.commit()
+            session.refresh(run)
+            return _run_info(run)
+
+    def get_run(self, *, name: str) -> RunInfo:
+        """Return the run ``name``; ``UnknownRunError`` when absent."""
+        with Session(self._engine) as session:
+            return _run_info(_run_row_or_raise(session, name))
+
+    def list_runs(
+        self,
+        *,
+        facility_id: int | None = None,
+        project_id: int | None = None,
+        status: RunStatus | None = None,
+        limit: int | None = None,
+    ) -> list[RunInfo]:
+        """List runs, newest first (``utc_start`` descending, nulls last)."""
+        statement = select(SessionRun)
+        if facility_id is not None:
+            statement = statement.where(col(SessionRun.facility_id) == facility_id)
+        if project_id is not None:
+            statement = statement.where(col(SessionRun.project_id) == project_id)
+        if status is not None:
+            statement = statement.where(col(SessionRun.status) == str(status))
+        statement = statement.order_by(nullslast(col(SessionRun.utc_start).desc()))
+        if limit is not None:
+            statement = statement.limit(limit)
+        with Session(self._engine) as session:
+            return [_run_info(row) for row in session.exec(statement).all()]
+
+    def list_passes(self, *, run_name: str) -> list[PassInfo]:
+        """List the passes of a run, ordered by ``ordinal``."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            rows = session.exec(
+                select(RunPass)
+                .where(col(RunPass.run_id) == run.run_id)
+                .order_by(col(RunPass.ordinal))
+            ).all()
+            return [
+                PassInfo(
+                    id=row.pass_id if row.pass_id is not None else 0,
+                    run_id=run.run_id,
+                    ordinal=row.ordinal,
+                    name=row.name,
+                    kind=PassKind(row.kind),
+                )
+                for row in rows
+            ]
+
+    # ---------------------------------------------------------------- products
+
+    def register_product(self, *, run_name: str, draft: ProductDraft) -> ProductInfo:
+        """Register one product against a run (merging on re-registration)."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            rows = _register_products(session, run, (draft,))
+            for row in rows:
+                _sync_sdhdf_cache(run, row)
+            session.commit()
+            return _product_info(rows[0], run.name)
+
+    def list_products(
+        self,
+        *,
+        run_name: str | None = None,
+        kind: ProductKind | None = None,
+        calib_level: CalibrationLevel | None = None,
+    ) -> list[ProductInfo]:
+        """List products, optionally filtered by run, kind or calibration level."""
+        statement = (
+            select(Product, SessionRun.name)
+            .join(SessionRun, col(Product.run_id) == col(SessionRun.run_id))
+            .order_by(col(Product.registered_at), col(Product.product_id))
+        )
+        if run_name is not None:
+            statement = statement.where(col(SessionRun.name) == run_name)
+        if kind is not None:
+            statement = statement.where(col(Product.kind) == str(kind))
+        if calib_level is not None:
+            statement = statement.where(col(Product.calib_level) == int(calib_level))
+        with Session(self._engine) as session:
+            rows = session.exec(statement).all()
+            return [_product_info(product, name) for product, name in rows]
+
+    def set_product_hash(self, *, product_id: int, sha256: str, size_bytes: int | None) -> None:
+        """Record the hash/size measured for an already registered product."""
+        with Session(self._engine) as session:
+            row = session.get(Product, product_id)
+            if row is None:
+                raise KeyError(f"unknown product {product_id}")
+            row.sha256 = sha256
+            if size_bytes is not None:
+                row.size_bytes = size_bytes
+            session.flush()
+            run = session.get(SessionRun, row.run_id)
+            if run is not None:
+                _sync_sdhdf_cache(run, row)
+            session.commit()
+
+    def record_product_location(
+        self, *, product_id: int, host: str, path: str, media: str | None = None
+    ) -> None:
+        """Record where a (immutable) product currently lives."""
+        with Session(self._engine) as session:
+            row = session.get(ProductLocation, (product_id, host, path))
+            if row is None:
+                session.add(
+                    ProductLocation(product_id=product_id, host=host, path=path, media=media)
+                )
+            else:
+                row.media = media
+                row.seen_at = datetime.now(UTC)
+            session.commit()
+
+    def add_lineage(self, draft: LineageDraft) -> None:
+        """Record a provenance edge between two products."""
+        key = (draft.parent_product_id, draft.child_product_id, str(draft.relation))
+        with Session(self._engine) as session:
+            existing = session.get(ProductLineage, key)
+            if existing is None:
+                session.add(
+                    ProductLineage(
+                        parent_product_id=draft.parent_product_id,
+                        child_product_id=draft.child_product_id,
+                        relation=str(draft.relation),
+                        pipeline_run_id=draft.pipeline_run_id,
+                    )
+                )
+            else:
+                existing.pipeline_run_id = draft.pipeline_run_id
+            session.commit()
+
+    def register_pipeline_run(
+        self, draft: PipelineRunDraft, *, io: Sequence[IoDraft] = ()
+    ) -> PipelineRunInfo:
+        """Record a processing activity and its inputs/outputs."""
+        with Session(self._engine) as session:
+            row = PipelineRun(
+                procedure_id=draft.procedure_id,
+                run_id=draft.run_id,
+                status=draft.status,
+                host=draft.host,
+                parameters=draft.parameters,
+                created_by=draft.created_by,
+                started_at=datetime.now(UTC),
+            )
+            session.add(row)
+            session.flush()
+            assert row.pipeline_run_id is not None
+            for item in io:
+                session.add(
+                    PipelineRunIo(
+                        pipeline_run_id=row.pipeline_run_id,
+                        product_id=item.product_id,
+                        direction=str(item.direction),
+                    )
+                )
+            session.commit()
+            session.refresh(row)
+            return PipelineRunInfo(
+                id=row.pipeline_run_id,
+                procedure_id=row.procedure_id,
+                run_id=row.run_id,
+                status=row.status,
+                started_at=row.started_at,
+                finished_at=row.finished_at,
+            )
+
+
+# --------------------------------------------------------------------------- #
+# Row helpers
+# --------------------------------------------------------------------------- #
+
+
+def _run_row(session: Session, name: str) -> SessionRun | None:
+    """Return the ``session_run`` row named ``name``, or ``None``."""
+    return session.exec(select(SessionRun).where(col(SessionRun.name) == name)).first()
+
+
+def _run_row_or_raise(session: Session, name: str) -> SessionRun:
+    """Return the ``session_run`` row named ``name`` or raise ``UnknownRunError``."""
+    row = _run_row(session, name)
+    if row is None:
+        raise UnknownRunError(f"unknown run {name!r}")
+    return row
+
+
+def _count_passes(session: Session, run_id: int) -> int:
+    """Number of passes recorded for ``run_id``."""
+    statement = select(func.count()).select_from(RunPass).where(col(RunPass.run_id) == run_id)
+    return int(session.exec(statement).one())
+
+
+def _apply_obscore(run: SessionRun, fields: ObsCoreFields) -> None:
+    """Copy the ObsCore fields onto a ``session_run`` row."""
+    run.obs_collection = fields.obs_collection
+    run.target_name = fields.target_name
+    run.s_ra = fields.s_ra
+    run.s_dec = fields.s_dec
+    run.s_fov = fields.s_fov
+    run.s_resolution = fields.s_resolution
+    run.t_exptime = fields.t_exptime
+    run.em_min = fields.em_min
+    run.em_max = fields.em_max
+    run.pol_states = fields.pol_states
+    run.instrument_name = fields.instrument_name
+    run.facility_name = fields.facility_name
+    run.access_url = fields.access_url
+    run.access_format = fields.access_format
+    run.access_estsize = fields.access_estsize
+    run.calib_level = int(fields.calib_level)
+
+
+def _register_products(
+    session: Session, run: SessionRun, drafts: Sequence[ProductDraft]
+) -> list[Product]:
+    """Insert or update the ``drafts`` products of ``run`` (merge semantics)."""
+    assert run.run_id is not None
+    rows: list[Product] = []
+    for draft in drafts:
+        existing = session.exec(
+            select(Product).where(
+                Product.run_id == run.run_id,
+                Product.kind == str(draft.kind),
+                Product.path == draft.path,
+            )
+        ).first()
+        if existing is None:
+            existing = Product(
+                run_id=run.run_id,
+                kind=str(draft.kind),
+                name=draft.name,
+                path=draft.path,
+                sha256=draft.sha256,
+            )
+            session.add(existing)
+        else:
+            # The same path now holds a new revision: the hash follows the file.
+            existing.sha256 = draft.sha256
+        existing.name = draft.name
+        existing.size_bytes = draft.size_bytes
+        existing.media = draft.media
+        existing.host = draft.host
+        existing.sdhdf_class = draft.sdhdf_class
+        existing.calib_level = int(draft.calib_level)
+        existing.registered_by = draft.registered_by
+        session.flush()
+        assert existing.product_id is not None
+        if draft.host:
+            location = session.get(ProductLocation, (existing.product_id, draft.host, draft.path))
+            if location is None:
+                session.add(
+                    ProductLocation(
+                        product_id=existing.product_id,
+                        host=draft.host,
+                        path=draft.path,
+                        media=draft.media,
+                    )
+                )
+        rows.append(existing)
+    return rows
+
+
+def _sync_sdhdf_cache(run: SessionRun, product: Product) -> None:
+    """Mirror the ``sdhdf`` product row into the run's cache columns.
+
+    The product row is canonical; these columns exist so the common queries
+    ("what file is this run, and does it still hash the same?") do not need a
+    join. ``catalog verify`` cross-checks the two and flags any drift.
+    """
+    if product.kind != ProductKind.SDHDF.value:
+        return
+    run.sdhdf_path = product.path
+    run.sdhdf_sha256 = product.sha256
+    run.sdhdf_size_bytes = product.size_bytes
+
+
+def _run_info(row: SessionRun) -> RunInfo:
+    """Map a ``session_run`` row to the neutral :class:`RunInfo`."""
+    assert row.run_id is not None
+    return RunInfo(
+        id=row.run_id,
+        name=row.name,
+        facility_id=row.facility_id,
+        status=RunStatus(row.status),
+        utc_start=row.utc_start,
+        utc_end=row.utc_end,
+        calibration_mode=row.calibration_mode,
+        project_id=row.project_id,
+        observer_id=row.observer_id,
+        sdhdf_path=row.sdhdf_path,
+        sdhdf_sha256=row.sdhdf_sha256,
+        sdhdf_size_bytes=row.sdhdf_size_bytes,
+        t_exptime=row.t_exptime,
+        calib_level=CalibrationLevel(row.calib_level),
+        n_passes=row.n_passes,
+    )
+
+
+def _product_info(row: Product, run_name: str) -> ProductInfo:
+    """Map a ``product`` row to the neutral :class:`ProductInfo`."""
+    assert row.product_id is not None
+    return ProductInfo(
+        id=row.product_id,
+        run_id=row.run_id,
+        run_name=run_name,
+        kind=ProductKind(row.kind),
+        name=row.name,
+        path=row.path,
+        sha256=row.sha256,
+        size_bytes=row.size_bytes,
+        host=row.host,
+        media=row.media,
+        sdhdf_class=row.sdhdf_class,
+        calib_level=CalibrationLevel(row.calib_level),
+        registered_at=row.registered_at,
+        deleted_at=row.deleted_at,
+    )
+
+
+__all__ = ["SqlCatalog", "RunAlreadyClosedError", "UnknownRunError"]

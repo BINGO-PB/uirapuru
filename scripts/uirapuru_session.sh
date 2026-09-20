@@ -90,14 +90,12 @@ c = json.load(sys.stdin)["config"]
 c["skarab"]["ips"] = [sys.argv[1]]
 c["fpg"]["file"] = sys.argv[2]
 c["fpg"]["upload"] = False
-# acc_len: o valor do YAML (366210) da um dump a cada ~98 s - o ensaio validado
-# usou 100 (dump continuo). Sobrescreva com SESSION_ACC_LEN=...
-c["registers"]["acc_len"] = int(sys.argv[4])
-c["stream"]["settle_s"] = 2.0
+# acc_len, settle_s e o resto vem do YAML (pipelines/yaml/*.config.yaml), que e a
+# fonte unica de verdade: a sessao so completa ips/fpg/upload.
 json.dump(c, open(sys.argv[3], "w"), indent=2)
-print("  payload JSON: %s (fpg=%s, upload=false, acc_len=%s, settle_s=2.0)"
-      % (sys.argv[3], sys.argv[2], sys.argv[4]))' \
-	"$SKARAB_IP" "$FPG" "$PAYLOAD" "${SESSION_ACC_LEN:-100}" \
+print("  payload JSON: %s (fpg=%s, upload=false, acc_len=%s)"
+      % (sys.argv[3], sys.argv[2], c["registers"].get("acc_len")))' \
+	"$SKARAB_IP" "$FPG" "$PAYLOAD" \
 	|| fail "falha gerando o payload JSON"
 
 say "SKARAB=$SKARAB_IP  RX=$RX_HOST  destino=$DEST_IP:$DEST_PORT  acc_len=$ACC_LEN  fpg=$FPG"

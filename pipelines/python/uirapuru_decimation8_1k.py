@@ -946,7 +946,11 @@ def configure_adcs(adcs, slaves, cfg, yb_type):
         for channel, gain in enumerate(adc_cfg["channels_gain"]):
             adc.set_skarab_adc_channel_gain(channel, gain)
 
-    if yb_type == sd.YB_SKARAB_ADC4X3G_14:
+    # O yb_type que chega aqui e o TAG do yellow block (xps:skarab_adc4x3g_14 ou
+    # ..._byp), nao o enum do casperfpga: comparar so com sd.YB_SKARAB_ADC4X3G_14
+    # dava "modo Bypass" e deixava o DDC por configurar (defeito corrigido em
+    # 2026-09-20; o `endswith` separa o tag do modo bypass).
+    if yb_type == sd.YB_SKARAB_ADC4X3G_14 or str(yb_type).endswith("skarab_adc4x3g_14"):
         LOG.info(
             "ajustando a frequencia central dos DDCs para %d Hz",
             adc_cfg["ddc_centre_freq_hz"],

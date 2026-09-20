@@ -77,7 +77,8 @@ spead:
 # --- Registradores de runtime -------------------------------------------------
 # Aplicados a todas as SKARABs; nomes ausentes no design são ignorados com aviso.
 registers:
-  acc_len: 366210         # nº de vetores acumulados entre dumps
+  acc_len: 100            # nº de vetores acumulados entre dumps (validado em 2026-09-20:
+                          # com 366210 o dump leva ~98 s e a sessao nao ve pacotes)
   fft_shift: 1023         # deslocamento do FFT (escala)
   shift: 0
 

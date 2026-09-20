@@ -1,0 +1,232 @@
+"""src/uirapuru_catalog/src/uirapuru_catalog/ports/catalog.py
+
+``CatalogPort`` — the interface of the telescope catalog, plus the neutral
+exceptions and the small enum-ish helpers the callers need.
+
+Everything that consumes the catalog (the recorder, the CLI, tests, a future
+HTTP API) depends on this protocol only: PostgreSQL today, anything else
+tomorrow, with no change in the callers.
+
+The neutral errors matter as much as the methods. ``RunAlreadyClosedError``
+carries the catalog *policy* (a closed run is delivered data: touching it
+requires an explicit ``force``), and it is raised **before** anything is
+written, so a refused call leaves the filesystem untouched.
+
+# BINGO Collaboration
+# @BINGO-PB
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Protocol
+
+from uirapuru_catalog.domain.enums import (
+    CalibrationLevel,
+    ProductKind,
+    Role,
+    RunStatus,
+)
+from uirapuru_catalog.domain.models import (
+    AccountInfo,
+    FacilityInfo,
+    IoDraft,
+    LineageDraft,
+    MembershipDraft,
+    ObsCoreFields,
+    PassDraft,
+    PassInfo,
+    PersonInfo,
+    PipelineRunDraft,
+    PipelineRunInfo,
+    ProcedureInfo,
+    ProductDraft,
+    ProductInfo,
+    ProjectInfo,
+    RequestInfo,
+    RunDraft,
+    RunInfo,
+    SiteInfo,
+)
+
+
+class RunAlreadyClosedError(RuntimeError):
+    """A closed run was modified without an explicit ``force``.
+
+    Catalog policy: a closed run is *delivered data*. Re-opening or re-closing
+    it must be explicit (``force=True``), and the recorded products are then
+    **merged**, never dropped.
+    """
+
+
+class UnknownRunError(LookupError):
+    """The requested run is not in the catalog."""
+
+
+class CatalogPort(Protocol):
+    """Operations the catalog offers to its consumers."""
+
+    # ---------------------------------------------------------------- inventory
+
+    def ensure_site(
+        self,
+        *,
+        name: str,
+        latitude_deg: float,
+        longitude_deg: float,
+        elevation_m: float,
+        timezone: str,
+    ) -> SiteInfo:
+        """Return the site ``name``, creating it with the given geography."""
+        ...
+
+    def ensure_facility(self, *, site_id: int, name: str, kind: str = "telescope") -> FacilityInfo:
+        """Return the facility ``name`` at ``site_id``, creating it if needed."""
+        ...
+
+    def ensure_project(
+        self, *, code: str, name: str, description: str | None = None
+    ) -> ProjectInfo:
+        """Return the project ``code`` (mapped to ``PROJECT_ID``), creating it."""
+        ...
+
+    def ensure_person(
+        self,
+        *,
+        full_name: str,
+        email: str | None = None,
+        institution: str | None = None,
+    ) -> PersonInfo:
+        """Return the person, creating it when the e-mail is unknown."""
+        ...
+
+    def ensure_account(
+        self,
+        *,
+        person_id: int,
+        username: str,
+        role: Role = Role.SCIENTIST,
+        os_user: str | None = None,
+    ) -> AccountInfo:
+        """Return the access account ``username``, creating it if needed."""
+        ...
+
+    def ensure_membership(self, draft: MembershipDraft) -> None:
+        """Record (or update) a person's role inside a project."""
+        ...
+
+    def ensure_procedure(
+        self,
+        *,
+        name: str,
+        version: str,
+        kind: str | None = None,
+        commit_sha: str | None = None,
+    ) -> ProcedureInfo:
+        """Return the ``(name, version)`` procedure, creating it if needed."""
+        ...
+
+    def ensure_request(
+        self,
+        *,
+        name: str,
+        plan_sha256: str,
+        plan: dict[str, object],
+        session_name: str | None = None,
+        project_id: int | None = None,
+        requested_by: int | None = None,
+    ) -> RequestInfo:
+        """Record the approved plan (a snapshot, not a path)."""
+        ...
+
+    # ---------------------------------------------------------------- execution
+
+    def open_run(self, draft: RunDraft) -> RunInfo:
+        """Open (or update) the run ``draft.name``.
+
+        Raises ``RunAlreadyClosedError`` when the run is closed and neither a
+        re-open was requested nor the caller passed ``force`` semantics.
+        """
+        ...
+
+    def add_pass(self, *, run_name: str, draft: PassDraft) -> PassInfo:
+        """Append an observing pass to ``run_name``, refusing closed runs."""
+        ...
+
+    def close_run(
+        self,
+        *,
+        name: str,
+        utc_end: datetime,
+        products: Sequence[ProductDraft],
+        status: RunStatus = RunStatus.COMPLETED,
+        calibration_mode: str | None = None,
+        force: bool = False,
+    ) -> RunInfo:
+        """Close ``name`` and register its products.
+
+        The products are *merged* into the recorded ones (never dropped), and
+        the run cache columns (``sdhdf_path``/``sdhdf_sha256``/
+        ``sdhdf_size_bytes``) follow the ``sdhdf`` product when one is passed.
+        """
+        ...
+
+    def get_run(self, *, name: str) -> RunInfo:
+        """Return the run ``name``; ``UnknownRunError`` when absent."""
+        ...
+
+    def set_obscore(self, *, run_name: str, fields: ObsCoreFields) -> RunInfo:
+        """Record the ObsCore fields of a run (typically when the file closes)."""
+        ...
+
+    def list_runs(
+        self,
+        *,
+        facility_id: int | None = None,
+        project_id: int | None = None,
+        status: RunStatus | None = None,
+        limit: int | None = None,
+    ) -> list[RunInfo]:
+        """List runs, newest first (``utc_start`` descending, nulls last)."""
+        ...
+
+    def list_passes(self, *, run_name: str) -> list[PassInfo]:
+        """List the passes of a run, ordered."""
+        ...
+
+    # ----------------------------------------------------------------- products
+
+    def register_product(self, *, run_name: str, draft: ProductDraft) -> ProductInfo:
+        """Register one product against a run."""
+        ...
+
+    def list_products(
+        self,
+        *,
+        run_name: str | None = None,
+        kind: ProductKind | None = None,
+        calib_level: CalibrationLevel | None = None,
+    ) -> list[ProductInfo]:
+        """List products, optionally filtered by run, kind or calibration level."""
+        ...
+
+    def set_product_hash(self, *, product_id: int, sha256: str, size_bytes: int | None) -> None:
+        """Record the hash/size measured for an already registered product."""
+        ...
+
+    def record_product_location(
+        self, *, product_id: int, host: str, path: str, media: str | None = None
+    ) -> None:
+        """Record where a (immutable) product currently lives."""
+        ...
+
+    def add_lineage(self, draft: LineageDraft) -> None:
+        """Record a provenance edge between two products."""
+        ...
+
+    def register_pipeline_run(
+        self, draft: PipelineRunDraft, *, io: Sequence[IoDraft] = ()
+    ) -> PipelineRunInfo:
+        """Record a processing activity and its inputs/outputs."""
+        ...

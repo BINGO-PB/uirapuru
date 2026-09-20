@@ -1,0 +1,84 @@
+# uirapuru-catalog
+
+Catalog of the Uirapuru telescope: **inventory, executions, products and
+provenance**. It answers the questions the SDHDF file cannot answer by itself:
+
+- which products came from which observation, and what is their content hash;
+- which bitstream (`.fpg`), register map and control script produced a run;
+- what configuration was actually written to the backend, and what the board
+  reported;
+- how a derived product (netCDF, calibration, manifest) traces back to the raw
+  SDHDF file.
+
+Design: [`docs/adr/0011-catalog-data-model.md`](../../docs/adr/0011-catalog-data-model.md)
+(the model, the phases F1–F5 and the artifact → table mapping).
+
+## Why it is not inside the SDHDF engine
+
+The SDHDF file **format** is a cross-telescope contract owned by the engine; a
+catalog is a *facility-scoped* inventory that changes with hardware. The
+dependency rule (ADR-0011 §1) is one-way:
+
+```
+uirapuru_catalog  ->  (nothing of the telescope applications)
+        ^
+        |  consumed by
+   uirapuru_record, bingo_sdhdf_catalog (presentation), the CLI
+```
+
+The engine never imports the catalog, so `bingo_sdhdf` stays a standalone
+library.
+
+## Environment
+
+```bash
+uv sync                                  # catalog + dev tools
+export UIRAPURU_CATALOG_DB_URL=postgresql+psycopg://user:pass@host/uirapuru
+uv run uirapuru-catalog db upgrade       # apply the Alembic migrations
+uv run uirapuru-catalog db status        # connectivity, tables, columns, views
+uv run pytest
+```
+
+Without a configured URL the CLI falls back to the legacy
+`BINGO_SDHDF_FILES_DB_URL` (deprecated) and, failing that, to a local
+`catalog.db` SQLite file — convenient for development, explicit for production.
+
+## Operator flow
+
+```bash
+# 1. inventory and identity
+uirapuru-catalog add site --name Uirapuru --latitude -7.27 --longitude -36.83 \
+    --elevation 550 --timezone America/Fortaleza
+uirapuru-catalog add facility --name Uirapuru --site-id 1
+uirapuru-catalog add project --code BS-001 --name "BINGO Survey"
+uirapuru-catalog add person --full-name "Luciano Barosi" --email lbarosi@example.org
+uirapuru-catalog add account --person-id 1 --username barosi --role admin
+
+# 2. the run: the plan is stored as a hashed snapshot, not as a path
+uirapuru-catalog run open --name first_light --facility-id 1 \
+    --plan observation.toml --observer-id 1
+uirapuru-catalog run pass --run first_light --ordinal 1 --kind sky --source spead
+
+# 3. close it: the products are hashed on registration
+uirapuru-catalog run close --run first_light --product sdhdf:products/first_light.hdf \
+    --host bingo-02 --calibration-mode ON
+
+# 4. what the catalog claims must still be true
+uirapuru-catalog verify            # exit 1 on a missing or changed file
+uirapuru-catalog runs
+uirapuru-catalog run show --run first_light
+```
+
+`verify` never rewrites a hash that disagrees with the file: a changed file is
+*evidence*, and `--rehash` only fills hashes that were never recorded (legacy
+rows).
+
+## Implemented so far
+
+| Phase | Content | Status |
+|---|---|---|
+| **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + the `obscore` view + `catalog verify` | ✅ this delivery |
+| F2 | inventory & firmware (`backend, host, firmware_image, register_map, control_software, config_profile, backend_mode`) | ⬜ |
+| F3 | execution detail (`runtime_snapshot, session_report, pointing, software_environment`) | ⬜ |
+| F4 | scientific provenance (`calibration`, lineage automation, releases/DOI) | ⬜ |
+| F5 | Alembic baselines for the legacy catalog + data import | ⬜ |

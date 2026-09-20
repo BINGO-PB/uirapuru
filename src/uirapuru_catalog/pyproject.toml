@@ -1,0 +1,68 @@
+[project]
+name = "uirapuru-catalog"
+version = "0.1.0"
+description = "Uirapuru telescope catalog: inventory, executions, products and provenance of observations (facility-scoped)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "sqlmodel>=0.0.22",
+    "alembic>=1.13",
+    "typer>=0.12",
+]
+# The catalog is deliberately decoupled from the SDHDF engine and from the
+# telescope applications: it may be depended upon, it depends on neither
+# (ADR-0011 §1). Reading SDHDF metadata into the catalog (F3) will add
+# `bingo-sdhdf` as an optional extra, never as a core dependency.
+
+[project.optional-dependencies]
+db = ["psycopg[binary]>=3.1"]
+
+# PEP 735 group: `uv sync` installs it by default, so `uv run pytest` and the
+# quality gates work out of the box.
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "pre-commit>=3.7",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uirapuru_catalog"]
+
+[project.scripts]
+uirapuru-catalog = "uirapuru_catalog.cli.main:app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+markers = [
+    "postgres: requires a real PostgreSQL server (UIRAPURU_TEST_POSTGRES_URL); skipped by default.",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "N", "G"]
+
+# typer's idiomatic ``Option(...)`` in argument defaults is a known bugbear
+# B008 false positive.
+[tool.ruff.lint.per-file-ignores]
+"src/uirapuru_catalog/cli/main.py" = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["uirapuru_catalog"]
+mypy_path = "src"
+# Alembic migration files are generated code that imports the model metadata by
+# name (``sqlmodel.sql.sqltypes``), which strict checking cannot follow.
+exclude = ["src/uirapuru_catalog/migrations/"]

@@ -1,24 +1,49 @@
 
 
--   https://github.com/Peralex/mlib_devel
+# TODO — UIRAPURU / SKARAB
 
-    https://github.com/Peralex/casperfpga
+Atualizado em **2026-09-20**, depois da sessão de aquisição validada (ver
+`docs/Sessao_aquisicao_UIRAPURU.md`).
 
-    https://github.com/Peralex/skarab_yb_docs
-    clonar os projetos na pasta repositories, criar script acionada por makefile com target make akarab_py27_venv criando venv python2.7 e instalando a biblioteca casperfpga do repositorio local com nome casperfpga27
+Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito conhecido
 
-- Criar script para leitura dos parâmetros da SKARAB para documentação
-Virtex-7 FPGA firmware
-Virtex-7 FPGA embedded software
-Virtex-7 FPGA SoC
-Spartan-3AN FPGA firmware
-QSFP+ mezzanine embedded software
-QSFP+ mezzanine bootloader
-ADC4x3G mezzanine 0 embedded software
-ADC4x3G mezzanine 1 embedded software
+## Concluído
 
-- Script de parsing de fpg file: carrega fpg e utiliza AST para verificar variáveis declaradas e seus valores, deixando claras quais são contantes do fpg e quais devem ser definidas em script python. Gera um arquivo yaml com a documentação dos registradores
+- [x] Clonar os repositórios Peralex em `repositories/` e criar o venv python2.7 com o
+      casperfpga do repositório local → `make repositories`, `make skarab_py27_venv`
+      (`venvs/casperfpga27`, casperfpga `0.1.dev952+main.68a0995`)
+- [x] Script de leitura dos parâmetros da SKARAB para documentação (os 8 campos do
+      manual POP-SKARAB-ADC-001 §3/§6) → `scripts/skarab_read_versions.py`,
+      `make skarab_versions HOST=<ip>` (saída Markdown para a ficha + JSON)
+- [x] Parsing do `.fpg` com AST para documentar registradores →
+      `scripts/fpg_registers_doc.py`, `make pipeline_doc` (gera
+      `pipelines/yaml/<design>.yaml` com `registers`, `constants`, `symbolic_values` e
+      a análise do script Python do design)
+- [x] Rede de instrumentos: DHCP + NAT em `192.168.10.0/24` → `mk/net.mk`, `net/`,
+      `docs/Rede_instrumentos_DHCP.md`
+- [x] Script de aquisição enxuto com **contrato JSON** no stdout →
+      `pipelines/python/uirapuru_decimation8_1k.py` (`--acquire`, `--stop`, `--stats`)
+- [x] Monitor/cliente UDP de referência (descobre SPEAD, resumo em JSON) →
+      `scripts/udp_flow_monitor.py`
+- [x] **Sessão automatizada num comando** → `make session` (`mk/session.mk` +
+      `scripts/uirapuru_session.sh`), relatório em `data/sessao_<UTC>.json`
+- [x] **Evidência de aquisição real (2026-09-20)**: ADC configurado (DDC 1120 MHz pelo
+      script do INPE), `acc_cnt` avançando, **SPEAD v4** chegando em `10.10.20.1`
+      (72,4 kB/pacote; 19,7 MB/s na sessão automatizada e 60,7 MB/s na receita do INPE,
+      com picos de ~36,8 dB em 970–1107 MHz nas BRAMs)
 
+### Notas de escopo (origem deste projeto)
+
+- Repositórios Peralex (clonados em `repositories/`): `mlib_devel`, `casperfpga`,
+      `skarab_yb_docs`
+- Índice de arquivos do bloco de firmware que a ficha de intervenção registra:
+      Virtex-7 FPGA firmware · Virtex-7 FPGA embedded software · Virtex-7 FPGA SoC ·
+      Spartan-3AN FPGA firmware · QSFP+ mezzanine embedded software ·
+      QSFP+ mezzanine bootloader · ADC4x3G mezzanine 0 embedded software ·
+      ADC4x3G mezzanine 1 embedded software
+- Exemplo de YAML gerado pelo parser de `.fpg` (formato de referência):
+
+```yaml
 firmware:
   name: inpe_decimation8_1k_fix
   interface_version: 1
@@ -34,3 +59,101 @@ registers:
   cnt_rst:
     access: pulse
     sequence: [0, 1, 0]
+```
+
+## Em andamento / parciais
+
+- [~] Garantir que o venv do projeto seja compatível com o necessário para rodar o fpg
+      do INPE: por CLI/headless funciona (tem `sd.FIRST_NYQ_ZONE` e PyYAML); **faltam
+      `matplotlib` e `fitsio`** (o script original do INPE não roda nele sem eles) e o
+      **`progska.so` exigir GLIBC 2.33** (na bingo-02 foi preciso recompilar)
+- [~] Projeto será colocado em máquina ligada diretamente à SKARAB: **feito na bingo-02**
+      (`eth40Gb2` = `10.10.20.1`, casperfpga py2 do time, monitor e aquisição rodando);
+      falta padronizar o `/share` (não é montado lá — hoje o runner sincroniza por `scp`)
+- [~] Operações de controle da SKARAB expostas na CLI do uirapuru-telescope: os verbos já
+      existem e são testáveis (`--acquire`, `--stop`, `--stats`, `make session`); falta o
+      *wrap* do lado do telescope
+- [~] Acesso à SKARAB por 1GbE, 40GbE ou serial `ttyUSB(2+3*n)`: medido e documentado em
+      `docs/Sessao_aquisicao_UIRAPURU.md` (§1 e §5); falta a seção da console serial
+
+## Backlog técnico (defeitos e ajustes conhecidos)
+
+- [x] · **corrigido em 2026-09-20** (sessão registrou DDC 1120010375,98 Hz e 56,7 MB/s):
+      antes, `configure_adcs` comparava o **tag** do yellow block (`xps:skarab_adc4x3g_14`) com o
+      **enum** `sd.YB_SKARAB_ADC4X3G_14` → loga "design em modo Bypass: DDC nao e
+      configurado" e deixa `adc.actual_ddc_centre_freq = None` (o script do INPE aplica
+      1120 MHz). Afeta a qualidade dos dados.
+- [ ] 🐞 `progska` com argumentos trocados (`progksa: can't open file '1988'`) → não
+      programa o FPGA pela 40GbE; usar `--no-upload` (design já carregado) ou programar
+      pela 1GbE
+- [ ] `acc_len`: o YAML traz `366210`, o que dá um *dump* a cada ~98 s (a sessão não vê
+      pacotes); o valor validado é `100`. A sessão já força `SESSION_ACC_LEN=100` e
+      `settle_s=2.0` — decidir o valor definitivo do YAML
+- [ ] 🐞 `scripts/inpe_verify.py`: a sonda de I2C roda **antes** de inicializar o yellow
+      block do ADC e pode dar "mudo" com o ADC bom (no `uirapuru_decimation8_1k.py` já foi
+      movida para depois do `enable_skarab_adc_dout(False)` e virou aviso)
+- [ ] Portabilidade do `progska.so`: recompilar no host de destino
+      (`gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. _progska.c progska.c th.c netc.c -o progska.so -lpthread`)
+      — nunca canalizar o `gcc` para `| head` (SIGPIPE mata o build)
+- [ ] Escada de recuperação de placa travada (sintomas: leitura sempre `0x000F0000`,
+      `Wishbone timeout`, `TypeError: 'int' object has no attribute '__getitem__'` no
+      ADC): `reset-fw` → `reboot-fpga flash` → power cycle. Registrar o procedimento.
+- [x] Console serial (Microblaze): documentado em `docs/Console_serial_SKARAB.md`
+      (conexão, lista de comandos, tabela sintoma→comando e escada de recuperação;
+      linkado do §5 e §7 de `docs/Sessao_aquisicao_UIRAPURU.md`) —
+      comandos úteis (`reset-fw`, `reboot-fpga [flash|sdram]`, `get-mezz-inv`, `if-map`,
+      `bounce-link`, `stats`) com o *quando usar* de cada um
+- [ ] Ambientes Python na bingo-02: convivem casperfpga `0.4.4.dev944` (`/bin/python`,
+      **sem** `FIRST_NYQ_ZONE`), `3.4.dev945+master…` e o venv do time
+      (`0.1.dev952+main.68a0995`). Padronizar/invocar sempre pelo caminho completo
+
+## Integração com o uirapuru-telescope (migração)
+
+- [ ] Integrar o projeto original com o uirapuru-telescope que está sendo migrado
+      (costura pronta: contrato JSON do `uirapuru_decimation8_1k.py`, `data/sessao_*.json`
+      e `make session`)
+- [ ] Modelos e operações da SKARAB como **um backend** do uirapuru-telescope, entre
+      outras possibilidades: modelo em `domain`, código específico da SKARAB em
+      `infrastructure`, interação via *ports & adapters*
+- [ ] Expor as operações de controle (acquire/stop/stats/session) na CLI do
+      uirapuru-telescope
+- [ ] Revisar os contratos do projeto SDHDF à luz do YAML de registradores gerado
+      (`pipelines/yaml/uirapuru_decimation8_1k_fix.yaml`)
+
+## Console serial da SKARAB (CLI do Microblaze)
+
+% minicom -D /dev/ttyUSBx
+
+115200, 8N1, no HW or SW flow control
+
+Command Line Interpreter
+A basic Command Line Interpreter (CLI) is provided by the running Microblaze via the serial console. This provides a useful interface for debugging.
+
+CLI Commands
+To get the CLI prompt, type '?' over the serial connection. This has to be done each time a command is to be entered. This will display the following list of available commands:
+
+usage:
+log-level [trace|debug|info|warn|error|fatal|off]
+log-select [general|dhcp|arp|icmp|igmp|lldp|ctrl|buff|hardw|iface|all]
+bounce-link [0|1|2|3|4]
+test-timer
+get-config
+get-mezz-inv
+reset-fw
+reboot-fpga [|flash|sdram]
+stats
+whoami
+uname
+uptime
+dump [stack|heap]
+if-map
+igmp
+peek [iface|dhcp]
+wb-read [HEX]
+arp-req [off|on|stat]
+arp-proc [off|on|stat]
+memtest
+clr-link-mon-count
+fan-runtime [lf|lm|lb|rb|fpga]
+fan-pwm-avg [lf|lm|lb|rb|fpga]
+help

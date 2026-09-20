@@ -75,7 +75,8 @@ $V/bin/python inpe_decimation8_1k_barosi.py 10.10.20.101 -l 100 -b inpe_decimati
    constante `0x000F0000`, escrita no design dá `Wishbone timeout`, e o `configure_skarab_adc`
    morre com `TypeError: 'int' object has no attribute '__getitem__'` (é o `read_i2c`
    devolvendo `0`). **Não é limitação do caminho de rede**: resolve com
-   reset por serial e, quando persistir, **reset de flash/firmware** da placa.
+   reset por serial e, quando persistir, **reset de flash/firmware** da placa
+   (comandos e escada de recuperação em `docs/Console_serial_SKARAB.md`).
 2. **Destino UDP fora da rede da 40GbE** — com `dest_ip = 192.168.10.1` o SKARAB não
    resolve ARP pela 40GbE e **nenhum pacote sai** (monitor vê 0). Use um IP da
    `10.10.20.0/24`, de preferência `10.10.20.1` (a própria máquina que recebe).
@@ -118,4 +119,5 @@ $V/bin/python inpe_decimation8_1k_barosi.py 10.10.20.101 -l 100 -b inpe_decimati
 | `scripts/inpe_run_tolerant.py` | lançador que desativa a verificação pós-escrita (útil em placa travada) |
 | `scripts/skarab_diff_probe.py` | sonda A/B dos dois IPs (registradores, BRAM, I2C, links) |
 | `scripts/skarab_read_versions.py` | ficha de versões da SKARAB (manual §3/§6) |
+| `docs/Console_serial_SKARAB.md` | console serial: conexão, comandos e escada de recuperação |
 | `data/sessao_<UTC>.json` | relatório de cada sessão automatizada |

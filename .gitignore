@@ -39,6 +39,9 @@ data/sessao_*.json
 *.db
 *.log
 
+# --- Catálogo: banco SQLite local padrão ------------------------------------
+catalog.db
+
 # --- Segredos / configuração local ------------------------------------------
 .env
 *.env

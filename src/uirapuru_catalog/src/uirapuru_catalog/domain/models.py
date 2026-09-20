@@ -1,0 +1,363 @@
+"""src/uirapuru_catalog/src/uirapuru_catalog/domain/models.py
+
+Immutable value objects exchanged between the application, the ports and the
+adapter — deliberately decoupled from the storage rows: the SQLModel tables may
+change (a column split, a rename) without invalidating the use cases.
+
+``*Draft`` objects are what a caller asks to register; ``*Info`` objects are
+what the catalog hands back.
+
+# BINGO Collaboration
+# @BINGO-PB
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from uirapuru_catalog.domain.enums import (
+    CalibrationLevel,
+    HashStatus,
+    IoDirection,
+    LineageRelation,
+    MembershipRole,
+    PassKind,
+    ProductKind,
+    Role,
+    RunStatus,
+    SourceKind,
+    StreamTransport,
+)
+
+# --------------------------------------------------------------------------- #
+# Inventory (F1 subset: site and facility)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class SiteInfo:
+    """Geographic parameters of an observing site."""
+
+    id: int
+    name: str
+    latitude_deg: float
+    longitude_deg: float
+    elevation_m: float
+    timezone: str
+
+
+@dataclass(frozen=True)
+class FacilityInfo:
+    """A telescope (or array) hosted at a site."""
+
+    id: int
+    name: str
+    kind: str
+    site_id: int
+
+
+# --------------------------------------------------------------------------- #
+# People and planning
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class PersonInfo:
+    """Scientific identity (authorship)."""
+
+    id: int
+    full_name: str
+    email: str | None = None
+    institution: str | None = None
+
+
+@dataclass(frozen=True)
+class AccountInfo:
+    """Access identity (OS user / login), attached to a person."""
+
+    id: int
+    username: str
+    person_id: int
+    role: Role
+    active: bool = True
+    os_user: str | None = None
+
+
+@dataclass(frozen=True)
+class ProjectInfo:
+    """A science project."""
+
+    id: int
+    code: str
+    name: str
+    active: bool = True
+
+
+@dataclass(frozen=True)
+class RequestInfo:
+    """An approved observation plan (``observation.toml`` snapshot)."""
+
+    id: int
+    name: str
+    plan_sha256: str
+    session_name: str | None = None
+    project_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ProcedureInfo:
+    """A versioned procedure (pipeline step) that turns products into products."""
+
+    id: int
+    name: str
+    version: str
+    kind: str | None = None
+    commit_sha: str | None = None
+
+
+# --------------------------------------------------------------------------- #
+# Execution
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class PassDraft:
+    """An observing pass inside a run (the ``[[observations]]`` series)."""
+
+    ordinal: int
+    name: str
+    kind: PassKind
+    utc_start: datetime | None = None
+    utc_end: datetime | None = None
+    duration_s: float | None = None
+    calibration_mode: str | None = None
+    source: SourceKind | None = None
+    stream_transport: StreamTransport | None = None
+    decimation: int | None = None
+    integration: int | None = None
+    n_fft: int | None = None
+    n_channels: int | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class ObsCoreFields:
+    """The IVOA ObsCore subset carried by a run (ADR-0011 §8).
+
+    ``obs_id``, ``t_min`` and ``t_max`` are deliberately absent: they are the
+    run name and its ``utc_start``/``utc_end``, projected by the ``obscore``
+    view instead of stored twice.
+    """
+
+    obs_collection: str | None = None
+    target_name: str | None = None
+    s_ra: float | None = None
+    s_dec: float | None = None
+    s_fov: float | None = None
+    s_resolution: float | None = None
+    t_exptime: float | None = None
+    em_min: float | None = None
+    em_max: float | None = None
+    pol_states: str | None = None
+    instrument_name: str | None = None
+    facility_name: str | None = None
+    access_url: str | None = None
+    access_format: str | None = None
+    access_estsize: int | None = None
+    calib_level: CalibrationLevel = CalibrationLevel.RAW
+
+
+@dataclass(frozen=True)
+class RunDraft:
+    """A session run to open in the catalog (one SDHDF file)."""
+
+    name: str
+    facility_id: int
+    requested_by: int | None = None
+    session_name: str | None = None
+    project_id: int | None = None
+    request_id: int | None = None
+    observer_id: int | None = None
+    operator_id: int | None = None
+    utc_start: datetime | None = None
+    status: RunStatus = RunStatus.PLANNED
+    calibration_mode: str | None = None
+    plan_sha256: str | None = None
+    timebase: dict[str, object] | None = None
+    notes: str | None = None
+    obscore: ObsCoreFields | None = None
+
+
+@dataclass(frozen=True)
+class RunInfo:
+    """A cataloged run, as handed back to callers."""
+
+    id: int
+    name: str
+    facility_id: int
+    status: RunStatus
+    utc_start: datetime | None = None
+    utc_end: datetime | None = None
+    calibration_mode: str | None = None
+    project_id: int | None = None
+    observer_id: int | None = None
+    sdhdf_path: str | None = None
+    sdhdf_sha256: str | None = None
+    sdhdf_size_bytes: int | None = None
+    t_exptime: float | None = None
+    calib_level: CalibrationLevel = CalibrationLevel.RAW
+    n_passes: int | None = None
+
+
+@dataclass(frozen=True)
+class PassInfo:
+    """A cataloged pass."""
+
+    id: int
+    run_id: int
+    ordinal: int
+    name: str
+    kind: PassKind
+
+
+# --------------------------------------------------------------------------- #
+# Products and provenance
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class ProductDraft:
+    """A file to register against a run.
+
+    ``sha256`` is required: a product without a content hash is not traceable.
+    ``size_bytes`` is optional but recorded whenever known, so that a location
+    holding a different revision is detectable.
+    """
+
+    kind: ProductKind
+    name: str
+    path: str
+    sha256: str
+    size_bytes: int | None = None
+    host: str | None = None
+    media: str | None = None
+    sdhdf_class: str | None = None
+    calib_level: CalibrationLevel = CalibrationLevel.RAW
+    registered_by: int | None = None
+
+
+@dataclass(frozen=True)
+class ProductInfo:
+    """A cataloged product."""
+
+    id: int
+    run_id: int
+    kind: ProductKind
+    name: str
+    path: str
+    sha256: str
+    run_name: str | None = None
+    size_bytes: int | None = None
+    host: str | None = None
+    media: str | None = None
+    sdhdf_class: str | None = None
+    calib_level: CalibrationLevel = CalibrationLevel.RAW
+    registered_at: datetime | None = None
+    deleted_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class LineageDraft:
+    """A provenance edge between two products."""
+
+    parent_product_id: int
+    child_product_id: int
+    relation: LineageRelation = LineageRelation.DERIVED_FROM
+    pipeline_run_id: int | None = None
+
+
+@dataclass(frozen=True)
+class PipelineRunDraft:
+    """A processing activity (W3C PROV ``activity``)."""
+
+    procedure_id: int
+    run_id: int | None = None
+    status: str | None = None
+    host: str | None = None
+    parameters: dict[str, object] = field(default_factory=dict)
+    created_by: int | None = None
+
+
+@dataclass(frozen=True)
+class PipelineRunInfo:
+    """A cataloged processing activity."""
+
+    id: int
+    procedure_id: int
+    run_id: int | None = None
+    status: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class IoDraft:
+    """One input or output of a pipeline run."""
+
+    product_id: int
+    direction: IoDirection
+
+
+# --------------------------------------------------------------------------- #
+# Verification
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class HashCheck:
+    """Result of checking one product against the file on disk."""
+
+    product_id: int
+    run_name: str
+    kind: str
+    name: str
+    path: str
+    expected_sha256: str
+    actual_sha256: str | None
+    status: HashStatus
+
+
+@dataclass(frozen=True)
+class VerifyReport:
+    """Aggregated result of ``catalog verify``."""
+
+    checks: tuple[HashCheck, ...]
+    rehashed: int = 0
+
+    @property
+    def ok(self) -> bool:
+        """True when every checked product matched the recorded hash."""
+        return all(check.status is HashStatus.OK for check in self.checks)
+
+    @property
+    def by_status(self) -> dict[HashStatus, int]:
+        """Count of checked products per status."""
+        counts: dict[HashStatus, int] = {}
+        for check in self.checks:
+            counts[check.status] = counts.get(check.status, 0) + 1
+        return counts
+
+
+# --------------------------------------------------------------------------- #
+# Membership (attribution)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class MembershipDraft:
+    """A person's role inside a project."""
+
+    project_id: int
+    person_id: int
+    role: MembershipRole = MembershipRole.CO_INVESTIGATOR

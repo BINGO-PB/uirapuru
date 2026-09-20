@@ -110,6 +110,81 @@ jobs:
           BINGO_TEST_POSTGRES_URL: postgresql+psycopg://radio:radio@localhost:5432/uirapuru_test
         run: uv run pytest -m postgres -q
 
+  catalog:
+    # The telescope catalog: its own project, its own schema, its own gates.
+    # SQLite is the default backend of the suite; PostgreSQL is exercised by the
+    # `catalog-postgres` job below.
+    name: catalog (uirapuru_catalog)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync project
+        working-directory: src/uirapuru_catalog
+        run: uv sync --python 3.12
+
+      - name: Lint + format (ruff)
+        working-directory: src/uirapuru_catalog
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check (mypy)
+        working-directory: src/uirapuru_catalog
+        run: uv run mypy
+
+      - name: Test (SQLite backend)
+        working-directory: src/uirapuru_catalog
+        run: uv run pytest
+
+      - name: Module docstring headers
+        # Repo-relative check, run from the repository root; the generated
+        # Alembic migrations are excluded (their layout is alembic's).
+        run: >
+          find src/uirapuru_catalog -name "*.py" -not -path "*/.venv/*"
+          -not -path "*/migrations/*" -print0
+          | xargs -0 python tools/check_module_header.py
+
+  catalog-postgres:
+    # SQLite cannot represent JSONB nor return timezone-aware timestamps, so the
+    # production backend needs its own evidence.
+    name: catalog (PostgreSQL backend)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: radio
+          POSTGRES_PASSWORD: radio
+          POSTGRES_DB: uirapuru_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U radio -d uirapuru_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync project (with the PostgreSQL driver)
+        working-directory: src/uirapuru_catalog
+        run: uv sync --python 3.12 --extra db
+
+      - name: Catalog on PostgreSQL
+        working-directory: src/uirapuru_catalog
+        env:
+          UIRAPURU_TEST_POSTGRES_URL: postgresql+psycopg://radio:radio@localhost:5432/uirapuru_test
+        run: uv run pytest -m postgres -q
+
   py27-subset:
     # The SKARAB-side layer of uirapuru_acquire must stay in the Python 2.7 + 3
     # common subset: the field runtime is a conda Python 2.7 environment built

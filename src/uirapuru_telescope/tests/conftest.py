@@ -47,7 +47,9 @@ def postgres_url() -> str:
 def clean_postgres_catalog(postgres_url: str) -> Iterator[str]:
     """A PostgreSQL catalog with an empty schema (tables dropped afterwards)."""
     # Importing the models registers the tables on ``SQLModel.metadata``.
-    from bingo_sdhdf_files.adapters.postgres.models import catalog_table_names  # noqa: F401
+    from bingo_sdhdf_files.adapters.postgres.models import (
+        catalog_table_names,  # noqa: F401
+    )
     from sqlmodel import SQLModel, create_engine
 
     engine = create_engine(postgres_url)
