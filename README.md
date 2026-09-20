@@ -108,4 +108,7 @@ gates, and [`AGENTS.md`](AGENTS.md) for the design and coding standards
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+MIT — see [`LICENSE`](LICENSE), which also scopes the third-party material
+this repository uses, adapts or ships (the Peralex-derived acquisition script,
+the external clones under `repositories/`, the vendor manuals under
+`assets/docs/`).
