@@ -69,6 +69,14 @@ uirapuru-catalog run open --name first_light --facility-id 1 \
     --plan observation.toml --observer-id 1
 uirapuru-catalog run pass --run first_light --ordinal 1 --kind sky --source spead
 
+# 3b. execution detail: what was programmed, what the session did, where it pointed
+uirapuru-catalog run snapshot --run first_light --resolved resolved.json \
+    --effective readback.json --profile uirapuru_decimation8_1k
+uirapuru-catalog run report --run first_light --path data/sessao_20260920T164343Z.json
+uirapuru-catalog run pointing --run first_light --pass 1 --source tracker \
+    --utc 2026-09-20T21:05:00Z --ra 45.0 --dec -7.5
+uirapuru-catalog run environment --run first_light --json environment.json --probe
+
 # 4. close it: the products are hashed on registration
 uirapuru-catalog run close --run first_light --product sdhdf:products/first_light.hdf \
     --host bingo-02 --calibration-mode ON
@@ -96,6 +104,11 @@ registered as a product with its SHA-256. Registration is on by default
 expected to be at the Alembic head (`db upgrade`) rather than bootstrapped by
 the recorder (ADR-0011 §14).
 
+The execution detail of F3 is *not* written by the control plane yet: until the
+recorder is wired to it, the four tables are filled by the operator through
+`run snapshot`, `run report`, `run pointing` and `run environment` — the schema
+and the readers are what this phase delivers (ADR-0011 §16).
+
 ## Implemented so far
 
 | Phase | Content | Status |
@@ -103,13 +116,13 @@ the recorder (ADR-0011 §14).
 | **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + the `obscore` view + `catalog verify` + the Alembic baseline | ✅ this delivery |
 | **F1.5** | `uirapuru_record` records through this catalog (run, pass, hashed product) instead of the retired SQLModel one | ✅ this delivery |
 | **F2** | hardware (`antenna, feed, receiver, backend, host`) and mode definitions (`firmware_image, register_map, control_software, config_profile, backend_mode`) + the importer for the generated `.fpg` YAML | ✅ this delivery |
-| F3 | execution detail (`runtime_snapshot, session_report, pointing, software_environment`) | ⬜ |
+| **F3** | execution detail (`runtime_snapshot, session_report, pointing, software_environment`) + the session-report/environment readers | ✅ this delivery |
 | F4 | scientific provenance (`calibration`, lineage automation, releases/DOI) | ⬜ |
 
 Migrations are already owned by Alembic (baseline `0001_f1`, which creates the
-tables *and* the `obscore` view); `db init` remains for tests and throw-away
-databases, and `db status` compares **columns**, not only table names, so schema
-drift is reported instead of hidden.
+tables *and* the `obscore` view, then `0002_f2`/`0003_f2`/`0004_f3`); `db init`
+remains for tests and throw-away databases, and `db status` compares **columns**,
+not only table names, so schema drift is reported instead of hidden.
 
 There is **no data to import**: the catalog is new and starts empty. The old
 SQLModel model in `bingo_sdhdf_files` was never deployed, and the reference

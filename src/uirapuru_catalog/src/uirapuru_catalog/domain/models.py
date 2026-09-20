@@ -23,9 +23,11 @@ from uirapuru_catalog.domain.enums import (
     LineageRelation,
     MembershipRole,
     PassKind,
+    PointingSource,
     ProductKind,
     Role,
     RunStatus,
+    SnapshotSource,
     SourceKind,
     StreamTransport,
 )
@@ -603,3 +605,161 @@ class MembershipDraft:
     project_id: int
     person_id: int
     role: MembershipRole = MembershipRole.CO_INVESTIGATOR
+
+
+# --------------------------------------------------------------------------- #
+# Execution detail: what ran, with what, and what it pointed at (F3)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class SnapshotDraft:
+    """The configuration that was written to the board.
+
+    ``resolved`` is the *decision* (defaults < profile < CLI) and ``effective``
+    is what the board reported afterwards. Keeping both means "we asked for X
+    and the board shows Y" is representable — the common failure of a register
+    that silently did not take.
+    """
+
+    resolved: dict[str, object]
+    source: SnapshotSource = SnapshotSource.MERGED
+    effective: dict[str, object] | None = None
+    profile_name: str | None = None
+    profile_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class SnapshotInfo:
+    """A recorded runtime snapshot."""
+
+    id: int
+    run_id: int
+    source: str
+    resolved: dict[str, object]
+    effective: dict[str, object] | None = None
+    profile_id: int | None = None
+    profile_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class SessionReportDraft:
+    """The normalised acquisition report (``data/sessao_<UTC>.json``).
+
+    ``raw`` carries the whole document: the typed columns answer the questions
+    the catalog asks, and the raw copy keeps the ones nobody has asked yet.
+    """
+
+    path: str
+    sha256: str
+    status: str | None = None
+    exit_code: int | None = None
+    error: str | None = None
+    adc_configured: bool | None = None
+    ddc_centre_freq_hz: float | None = None
+    spead_dest_ip: str | None = None
+    spead_dest_port: int | None = None
+    acc_cnt_first: int | None = None
+    acc_cnt_second: int | None = None
+    packets: int | None = None
+    rate_mb_s: float | None = None
+    warnings: list[object] | None = None
+    raw: dict[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class SessionReportInfo:
+    """A recorded session report."""
+
+    id: int
+    run_id: int
+    path: str
+    sha256: str
+    status: str | None = None
+    exit_code: int | None = None
+    error: str | None = None
+    packets: int | None = None
+    rate_mb_s: float | None = None
+
+
+@dataclass(frozen=True)
+class PointingDraft:
+    """One pointing record: the plan, a tracker sample, or a file cache.
+
+    ``ordinal`` names the pass the sample belongs to (the catalog resolves it):
+    pointing is per *pass*, not per sample series — the time series stays in the
+    file (ADR-0011 §6, sizing note).
+    """
+
+    source: PointingSource
+    utc: datetime | None = None
+    ordinal: int | None = None
+    feed_id: int | None = None
+    ra_deg: float | None = None
+    dec_deg: float | None = None
+    alt_deg: float | None = None
+    az_deg: float | None = None
+    epoch: str | None = None
+    anchor_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class PointingInfo:
+    """A recorded pointing."""
+
+    id: int
+    run_id: int
+    source: str
+    pass_id: int | None = None
+    feed_id: int | None = None
+    utc: datetime | None = None
+    ra_deg: float | None = None
+    dec_deg: float | None = None
+    alt_deg: float | None = None
+    az_deg: float | None = None
+    epoch: str | None = None
+    anchor_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class EnvironmentDraft:
+    """The software environment of the control side (a cache of the file).
+
+    ``acquisition_software_name`` and ``acquisition_software_hash`` are resolved
+    to a ``control_software`` row when one matches (by revision when the document
+    carries both, then by hash, then by name) and the version string is recorded
+    either way: what ran is a fact of the run, what can be inspected is a bonus.
+    """
+
+    host: str | None = None
+    os: str | None = None
+    kernel: str | None = None
+    cpu: str | None = None
+    python: str | None = None
+    gcc: str | None = None
+    hdf_version: str | None = None
+    numpy_version: str | None = None
+    astropy_version: str | None = None
+    acquisition_software_name: str | None = None
+    acquisition_software_hash: str | None = None
+    other_python: list[object] | None = None
+    other_c: list[object] | None = None
+
+
+@dataclass(frozen=True)
+class EnvironmentInfo:
+    """A recorded software environment."""
+
+    id: int
+    run_id: int
+    host: str | None = None
+    os: str | None = None
+    kernel: str | None = None
+    cpu: str | None = None
+    python: str | None = None
+    gcc: str | None = None
+    hdf_version: str | None = None
+    numpy_version: str | None = None
+    astropy_version: str | None = None
+    acquisition_software_id: int | None = None
+    acquisition_software_hash: str | None = None

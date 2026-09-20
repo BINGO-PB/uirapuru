@@ -10,6 +10,7 @@ catalog.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
@@ -513,3 +514,263 @@ def test_import_refuses_a_stale_document(db_url: str, tmp_path: Path) -> None:
 
     assert result.exit_code == 1
     assert "the bitstream changed" in result.output
+
+
+#: A minimal session report: enough for the operator path to be exercised.
+SESSION = {
+    "script": "uirapuru_session",
+    "status": "atencao",
+    "acquisition": {
+        "status": "parse_error",
+        "exit_code": None,
+        "error": "no JSON produced by uirapuru_acquire",
+        "adc_configured": None,
+        "spead_destinations": {"dest_ip": "10.10.20.1", "dest_port": "8512"},
+        "stream": {"first": 8, "second": 7340},
+        "warnings": ["acquisition json not found"],
+    },
+    "monitor": {"packets": 68451, "rate": "56.7 MB/s"},
+}
+
+
+def _facility(db_url: str) -> None:
+    """Install the site and facility every run needs."""
+    assert (
+        runner.invoke(
+            app,
+            [
+                "add",
+                "site",
+                "--name",
+                "Uirapuru",
+                "--latitude",
+                "-7.27",
+                "--longitude",
+                "-36.83",
+                "--elevation",
+                "550",
+                "--db-url",
+                db_url,
+            ],
+        ).exit_code
+        == 0
+    )
+    assert (
+        runner.invoke(
+            app,
+            [
+                "add",
+                "facility",
+                "--name",
+                "Uirapuru",
+                "--site-id",
+                "1",
+                "--db-url",
+                db_url,
+            ],
+        ).exit_code
+        == 0
+    )
+
+
+def test_run_execution_detail_commands(db_url: str, tmp_path: Path) -> None:
+    """Snapshot, report, pointing and environment are part of the operator path."""
+    _init(db_url)
+    _facility(db_url)
+    opened = runner.invoke(
+        app,
+        [
+            "run",
+            "open",
+            "--name",
+            "first_light",
+            "--facility-id",
+            "1",
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert opened.exit_code == 0, opened.output
+    assert (
+        runner.invoke(
+            app,
+            [
+                "run",
+                "pass",
+                "--run",
+                "first_light",
+                "--ordinal",
+                "1",
+                "--db-url",
+                db_url,
+            ],
+        ).exit_code
+        == 0
+    )
+
+    resolved = tmp_path / "resolved.json"
+    resolved.write_text('{"decimation": 8}', encoding="utf-8")
+    effective = tmp_path / "effective.json"
+    effective.write_text('{"decimation": 8}', encoding="utf-8")
+    report = tmp_path / "sessao_20260920T155546Z.json"
+    report.write_text(json.dumps(SESSION), encoding="utf-8")
+    document = tmp_path / "environment.json"
+    document.write_text(
+        json.dumps({"host": "bingo-02", "python": "3.12.3", "software": {"name": "session"}}),
+        encoding="utf-8",
+    )
+
+    snapshot = runner.invoke(
+        app,
+        [
+            "run",
+            "snapshot",
+            "--run",
+            "first_light",
+            "--resolved",
+            str(resolved),
+            "--effective",
+            str(effective),
+            "--source",
+            "device_readback",
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert snapshot.exit_code == 0, snapshot.output
+    assert "source=device_readback" in snapshot.output
+
+    recorded = runner.invoke(
+        app,
+        [
+            "run",
+            "report",
+            "--run",
+            "first_light",
+            "--path",
+            str(report),
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert recorded.exit_code == 0, recorded.output
+    assert "status=atencao" in recorded.output
+    assert "rate=56.7 MB/s" in recorded.output
+
+    pointing = runner.invoke(
+        app,
+        [
+            "run",
+            "pointing",
+            "--run",
+            "first_light",
+            "--pass",
+            "1",
+            "--source",
+            "tracker",
+            "--utc",
+            "2026-09-20T21:05:00Z",
+            "--ra",
+            "45.0",
+            "--dec",
+            "-7.5",
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert pointing.exit_code == 0, pointing.output
+    assert "source=tracker" in pointing.output
+
+    environment = runner.invoke(
+        app,
+        [
+            "run",
+            "environment",
+            "--run",
+            "first_light",
+            "--json",
+            str(document),
+            "--probe",
+            "--hdf",
+            "1.14.5",
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert environment.exit_code == 0, environment.output
+    assert "host=bingo-02" in environment.output
+    assert "hdf5=1.14.5" in environment.output
+
+    shown = runner.invoke(app, ["run", "show", "--run", "first_light", "--db-url", db_url])
+    assert shown.exit_code == 0, shown.output
+    assert "report atencao" in shown.output
+    assert "pointing tracker" in shown.output
+    assert "environment bingo-02" in shown.output
+    assert "snapshot device_readback" in shown.output
+
+
+def test_execution_detail_refusals(db_url: str, tmp_path: Path) -> None:
+    _init(db_url)
+    _facility(db_url)
+    assert (
+        runner.invoke(
+            app,
+            [
+                "run",
+                "open",
+                "--name",
+                "first_light",
+                "--facility-id",
+                "1",
+                "--db-url",
+                db_url,
+            ],
+        ).exit_code
+        == 0
+    )
+
+    missing_run = runner.invoke(app, ["run", "pointing", "--run", "ghost", "--db-url", db_url])
+    assert missing_run.exit_code == 1
+    assert "refused" in missing_run.output
+
+    unknown_pass = runner.invoke(
+        app,
+        ["run", "pointing", "--run", "first_light", "--pass", "9", "--db-url", db_url],
+    )
+    assert unknown_pass.exit_code == 1
+    assert "no pass 9" in unknown_pass.output
+
+    broken = tmp_path / "not-a-report.json"
+    broken.write_text("[1, 2]", encoding="utf-8")
+    refused = runner.invoke(
+        app,
+        [
+            "run",
+            "report",
+            "--run",
+            "first_light",
+            "--path",
+            str(broken),
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert refused.exit_code == 1
+    assert "expected an object" in refused.output
+
+    bad_source = runner.invoke(
+        app,
+        [
+            "run",
+            "snapshot",
+            "--run",
+            "first_light",
+            "--resolved",
+            str(broken),
+            "--source",
+            "guessed",
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert bad_source.exit_code == 2

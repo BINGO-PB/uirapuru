@@ -41,6 +41,8 @@ from uirapuru_catalog.domain.models import (
     ConfigProfileInfo,
     ControlSoftwareDraft,
     ControlSoftwareInfo,
+    EnvironmentDraft,
+    EnvironmentInfo,
     FacilityInfo,
     FeedInfo,
     FirmwareImageDraft,
@@ -55,6 +57,8 @@ from uirapuru_catalog.domain.models import (
     PersonInfo,
     PipelineRunDraft,
     PipelineRunInfo,
+    PointingDraft,
+    PointingInfo,
     ProcedureInfo,
     ProductDraft,
     ProductInfo,
@@ -65,7 +69,11 @@ from uirapuru_catalog.domain.models import (
     RequestInfo,
     RunDraft,
     RunInfo,
+    SessionReportDraft,
+    SessionReportInfo,
     SiteInfo,
+    SnapshotDraft,
+    SnapshotInfo,
 )
 
 
@@ -415,6 +423,46 @@ class CatalogPort(Protocol):
 
     def list_passes(self, *, run_name: str) -> list[PassInfo]:
         """List the passes of a run, ordered."""
+        ...
+
+    # ------------------------------------------------------------ execution detail
+
+    def record_snapshot(self, *, run_name: str, draft: SnapshotDraft) -> SnapshotInfo:
+        """Record what was actually written to the board.
+
+        Resolved and effective are separate snapshots: the first is the merged
+        intent, the second is the readback. A run can have several (a re-upload
+        within one session), so the newest one is what ``list_snapshots``
+        returns first.
+        """
+        ...
+
+    def list_snapshots(self, *, run_name: str) -> list[SnapshotInfo]:
+        """List the runtime snapshots of a run, newest first."""
+        ...
+
+    def add_session_report(self, *, run_name: str, draft: SessionReportDraft) -> SessionReportInfo:
+        """Record one acquisition report (one per pass, typically)."""
+        ...
+
+    def list_session_reports(self, *, run_name: str) -> list[SessionReportInfo]:
+        """List the acquisition reports of a run, oldest first."""
+        ...
+
+    def add_pointing(self, *, run_name: str, draft: PointingDraft) -> PointingInfo:
+        """Record one pointing: the plan of a pass, a tracker sample, a cache."""
+        ...
+
+    def list_pointing(self, *, run_name: str) -> list[PointingInfo]:
+        """List the pointing records of a run, ordered by time."""
+        ...
+
+    def record_environment(self, *, run_name: str, draft: EnvironmentDraft) -> EnvironmentInfo:
+        """Record the software environment of the control side (one per run)."""
+        ...
+
+    def get_environment(self, *, run_name: str) -> EnvironmentInfo | None:
+        """Return the environment recorded for a run, when there is one."""
         ...
 
     # ----------------------------------------------------------------- products

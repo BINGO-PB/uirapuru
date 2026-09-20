@@ -154,3 +154,25 @@ class MountType(StrEnum):
     FIXED = "fixed"
     ALT_AZ = "alt-az"
     EQUATORIAL = "equatorial"
+
+
+class SnapshotSource(StrEnum):
+    """Where a runtime snapshot comes from (ADR-0011 §6).
+
+    ``MERGED`` is what the *intent* resolves to (defaults < profile < CLI);
+    ``DEVICE_READBACK`` is what the board reported after being programmed. The
+    two are different facts and are never conflated: when the board cannot be
+    read back, the run has a ``MERGED`` snapshot and no readback, which is
+    visible instead of assumed.
+    """
+
+    MERGED = "merged"
+    DEVICE_READBACK = "device_readback"
+
+
+class PointingSource(StrEnum):
+    """Where a pointing record comes from."""
+
+    PLAN = "plan"
+    TRACKER = "tracker"
+    FILE_CACHE = "file_cache"

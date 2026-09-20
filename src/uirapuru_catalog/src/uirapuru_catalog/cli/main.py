@@ -14,6 +14,7 @@ command goes through :class:`~uirapuru_catalog.ports.catalog.CatalogPort`.
 
 from __future__ import annotations
 
+import json
 import tomllib
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -28,6 +29,11 @@ from uirapuru_catalog.adapters.sql.schema import (
     schema_status,
     upgrade_schema,
 )
+from uirapuru_catalog.application.environment import (
+    EnvironmentError,
+    load_environment,
+    local_environment,
+)
 from uirapuru_catalog.application.firmware_doc import (
     FirmwareDoc,
     FirmwareDocError,
@@ -36,6 +42,10 @@ from uirapuru_catalog.application.firmware_doc import (
     load_firmware_doc,
 )
 from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.application.session_report import (
+    SessionReportError,
+    load_session_report,
+)
 from uirapuru_catalog.application.verify import verify_products
 from uirapuru_catalog.config import database_origin, resolve_db_url
 from uirapuru_catalog.domain.enums import (
@@ -45,17 +55,22 @@ from uirapuru_catalog.domain.enums import (
     HostRole,
     MountType,
     PassKind,
+    PointingSource,
     ProductKind,
     Role,
     RunStatus,
+    SnapshotSource,
     SourceKind,
     StreamTransport,
 )
 from uirapuru_catalog.domain.models import (
     BackendModeDraft,
+    EnvironmentDraft,
     PassDraft,
+    PointingDraft,
     ProductDraft,
     RunDraft,
+    SnapshotDraft,
 )
 from uirapuru_catalog.ports.catalog import (
     RunAlreadyClosedError,
@@ -733,10 +748,228 @@ def run_show(
     typer.echo(f"sdhdf      : {run.sdhdf_path or '-'}  {run.sdhdf_sha256 or '-'}")
     for item in catalog.list_passes(run_name=run.name):
         typer.echo(f"  pass {item.ordinal}: {item.name}  kind={item.kind}")
+    for report in catalog.list_session_reports(run_name=run.name):
+        typer.echo(
+            f"  report {report.status or '?':<8} exit={report.exit_code} "
+            f"packets={report.packets} rate={report.rate_mb_s} MB/s  {report.path}"
+        )
+    for pointing in catalog.list_pointing(run_name=run.name):
+        typer.echo(
+            f"  pointing {pointing.source:<10} pass={pointing.pass_id} utc={pointing.utc} "
+            f"ra={pointing.ra_deg} dec={pointing.dec_deg}"
+        )
+    environment = catalog.get_environment(run_name=run.name)
+    if environment is not None:
+        typer.echo(
+            f"  environment {environment.host}  {environment.os}  python={environment.python} "
+            f"numpy={environment.numpy_version} hdf5={environment.hdf_version}"
+        )
+    snapshots = catalog.list_snapshots(run_name=run.name)
+    if snapshots:
+        newest = snapshots[0]
+        typer.echo(
+            f"  snapshot {newest.source} profile={newest.profile_id} "
+            f"sha={newest.profile_sha256 or '-'} effective={'yes' if newest.effective else 'no'}"
+        )
     for product in catalog.list_products(run_name=run.name):
         typer.echo(
             f"  product {product.kind:<9} {product.name:<28} {product.sha256[:12]}  {product.path}"
         )
+
+
+def _json_object(path: Path) -> dict[str, object]:
+    """Read a JSON object from disk, with a CLI-friendly error."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        message = f"{path}: cannot be read ({exc})"
+        raise typer.BadParameter(message) from None
+    except json.JSONDecodeError as exc:
+        message = f"{path}: not valid JSON ({exc})"
+        raise typer.BadParameter(message) from None
+    if not isinstance(document, dict):
+        raise typer.BadParameter(f"{path}: expected an object at the top level")
+    return document
+
+
+def _one(enum_type: type[_E], value: str) -> _E:
+    """Parse a required CLI choice (the optional variant is :func:`_choice`)."""
+    parsed = _choice(enum_type, value)
+    if parsed is None:  # pragma: no cover - the value is never None here
+        raise typer.BadParameter(f"missing {enum_type.__name__}")
+    return parsed
+
+
+@run_app.command("snapshot")
+def run_snapshot(
+    run_name: str = typer.Option(..., "--run", help="Run the snapshot belongs to."),
+    resolved: Path = typer.Option(..., help="JSON of the configuration that was written."),
+    effective: Path | None = typer.Option(None, help="JSON read back from the board."),
+    profile: str | None = typer.Option(None, help="Config profile the values came from."),
+    source: str = typer.Option("merged", help="merged | device_readback."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Record what was programmed on the board (and what it read back)."""
+    draft = SnapshotDraft(
+        resolved=_json_object(resolved),
+        effective=None if effective is None else _json_object(effective),
+        source=_one(SnapshotSource, source),
+        profile_name=profile,
+    )
+    try:
+        snapshot = _catalog(db_url).record_snapshot(run_name=run_name, draft=draft)
+    except (UnknownRunError, UnknownArtifactError) as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        f"snapshot_id={snapshot.id}  source={snapshot.source}  profile={snapshot.profile_id}  "
+        f"sha={snapshot.profile_sha256 or '-'}  keys={len(snapshot.resolved)}"
+    )
+
+
+@run_app.command("report")
+def run_report(
+    run_name: str = typer.Option(..., "--run", help="Run the report belongs to."),
+    path: Path = typer.Option(..., help="Session report, as written by the session (JSON)."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Record a session report (``data/sessao_<UTC>.json``)."""
+    try:
+        document = load_session_report(path)
+    except SessionReportError as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    try:
+        report = _catalog(db_url).add_session_report(run_name=run_name, draft=document.draft)
+    except UnknownRunError as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        f"report_id={report.id}  status={report.status or '-'}  exit={report.exit_code}  "
+        f"packets={report.packets}  rate={report.rate_mb_s} MB/s"
+    )
+
+
+@run_app.command("pointing")
+def run_pointing(
+    run_name: str = typer.Option(..., "--run", help="Run the pointing belongs to."),
+    source: str = typer.Option("plan", help="plan | tracker | file_cache."),
+    pass_ordinal: int | None = typer.Option(None, "--pass", help="Pass of the run (ordinal)."),
+    utc: str | None = typer.Option(None, help="ISO-8601 time of the pointing (UTC)."),
+    ra: float | None = typer.Option(None, help="Right ascension (deg)."),
+    dec: float | None = typer.Option(None, help="Declination (deg)."),
+    alt: float | None = typer.Option(None, help="Altitude (deg)."),
+    az: float | None = typer.Option(None, help="Azimuth (deg)."),
+    epoch: str | None = typer.Option(None, help="Coordinate epoch, e.g. J2000."),
+    feed_id: int | None = typer.Option(None, help="Feed the pointing applies to."),
+    anchor: Path | None = typer.Option(None, help="File the pointing came from (hashed)."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Record one pointing: the plan of a pass, a tracker sample or a cache."""
+    if anchor is not None and not anchor.is_file():
+        raise typer.BadParameter(f"anchor file not found: {anchor}")
+    draft = PointingDraft(
+        source=_one(PointingSource, source),
+        utc=_parse_dt(utc),
+        ordinal=pass_ordinal,
+        feed_id=feed_id,
+        ra_deg=ra,
+        dec_deg=dec,
+        alt_deg=alt,
+        az_deg=az,
+        epoch=epoch,
+        anchor_sha256=None if anchor is None else sha256_file(anchor),
+    )
+    try:
+        pointing = _catalog(db_url).add_pointing(run_name=run_name, draft=draft)
+    except (UnknownRunError, UnknownArtifactError) as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        f"pointing_id={pointing.id}  source={pointing.source}  pass={pointing.pass_id}  "
+        f"ra={pointing.ra_deg}  dec={pointing.dec_deg}"
+    )
+
+
+@run_app.command("environment")
+def run_environment(
+    run_name: str = typer.Option(..., "--run", help="Run the environment belongs to."),
+    document: Path | None = typer.Option(
+        None, "--json", help="Environment document written by the control host."
+    ),
+    probe: bool = typer.Option(
+        False,
+        "--probe",
+        help="Fill what is still missing from the host running this command.",
+    ),
+    host: str | None = typer.Option(None),
+    os_name: str | None = typer.Option(None, "--os", help="Distribution, e.g. 'Ubuntu 24.04'."),
+    kernel: str | None = typer.Option(None),
+    cpu: str | None = typer.Option(None),
+    python: str | None = typer.Option(None, help="python version string."),
+    gcc: str | None = typer.Option(None),
+    hdf: str | None = typer.Option(None, "--hdf", help="HDF5 library version."),
+    numpy: str | None = typer.Option(None),
+    astropy: str | None = typer.Option(None),
+    software: str | None = typer.Option(None, help="Acquisition software name (script key)."),
+    software_hash: str | None = typer.Option(None, help="sha256 of the acquisition software."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Record the software environment of the run (document, probe, or both)."""
+    recorded = EnvironmentDraft()
+    if document is not None:
+        try:
+            recorded = load_environment(document).draft
+        except EnvironmentError as exc:
+            typer.echo(f"refused: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+    if probe:
+        # the probe answers for the host running *this* command; the document
+        # (the control host's own record) always wins over it
+        local = local_environment()
+        recorded = EnvironmentDraft(
+            host=recorded.host or local.host,
+            os=recorded.os or local.os,
+            kernel=recorded.kernel or local.kernel,
+            cpu=recorded.cpu or local.cpu,
+            python=recorded.python or local.python,
+            gcc=recorded.gcc or local.gcc,
+            hdf_version=recorded.hdf_version or local.hdf_version,
+            numpy_version=recorded.numpy_version or local.numpy_version,
+            astropy_version=recorded.astropy_version or local.astropy_version,
+            acquisition_software_name=recorded.acquisition_software_name,
+            acquisition_software_hash=recorded.acquisition_software_hash,
+            other_python=recorded.other_python,
+            other_c=recorded.other_c,
+        )
+    draft = EnvironmentDraft(
+        host=host or recorded.host,
+        os=os_name or recorded.os,
+        kernel=kernel or recorded.kernel,
+        cpu=cpu or recorded.cpu,
+        python=python or recorded.python,
+        gcc=gcc or recorded.gcc,
+        hdf_version=hdf or recorded.hdf_version,
+        numpy_version=numpy or recorded.numpy_version,
+        astropy_version=astropy or recorded.astropy_version,
+        acquisition_software_name=software or recorded.acquisition_software_name,
+        acquisition_software_hash=software_hash or recorded.acquisition_software_hash,
+        other_python=recorded.other_python,
+        other_c=recorded.other_c,
+    )
+    try:
+        environment = _catalog(db_url).record_environment(run_name=run_name, draft=draft)
+    except UnknownRunError as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    link = "-"
+    if environment.acquisition_software_id is not None:
+        link = str(environment.acquisition_software_id)
+    typer.echo(
+        f"env_id={environment.id}  host={environment.host}  os={environment.os}  "
+        f"python={environment.python}  numpy={environment.numpy_version}  "
+        f"hdf5={environment.hdf_version}  software={link}"
+    )
 
 
 # --------------------------------------------------------------------------- #

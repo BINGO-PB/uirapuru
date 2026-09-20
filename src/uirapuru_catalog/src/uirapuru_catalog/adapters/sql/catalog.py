@@ -46,6 +46,7 @@ from uirapuru_catalog.adapters.sql.models import (
     Person,
     PipelineRun,
     PipelineRunIo,
+    Pointing,
     Procedure,
     Product,
     ProductLineage,
@@ -54,8 +55,11 @@ from uirapuru_catalog.adapters.sql.models import (
     Receiver,
     RegisterMap,
     RunPass,
+    RuntimeSnapshot,
+    SessionReport,
     SessionRun,
     Site,
+    SoftwareEnvironment,
     catalog_table_names,
 )
 from uirapuru_catalog.adapters.sql.views import create_views
@@ -79,6 +83,8 @@ from uirapuru_catalog.domain.models import (
     ConfigProfileInfo,
     ControlSoftwareDraft,
     ControlSoftwareInfo,
+    EnvironmentDraft,
+    EnvironmentInfo,
     FacilityInfo,
     FeedInfo,
     FirmwareImageDraft,
@@ -93,6 +99,8 @@ from uirapuru_catalog.domain.models import (
     PersonInfo,
     PipelineRunDraft,
     PipelineRunInfo,
+    PointingDraft,
+    PointingInfo,
     ProcedureInfo,
     ProductDraft,
     ProductInfo,
@@ -103,7 +111,11 @@ from uirapuru_catalog.domain.models import (
     RequestInfo,
     RunDraft,
     RunInfo,
+    SessionReportDraft,
+    SessionReportInfo,
     SiteInfo,
+    SnapshotDraft,
+    SnapshotInfo,
 )
 from uirapuru_catalog.ports.catalog import (
     RunAlreadyClosedError,
@@ -284,6 +296,29 @@ def _config_profile_row_or_raise(session: Session, key: str) -> ConfigProfile:
     return row
 
 
+def _link_control_software(session: Session, draft: EnvironmentDraft) -> int | None:
+    """Resolve the control script of an environment, or ``None``.
+
+    Precision order: the exact revision (name **and** hash), then the hash alone,
+    then the newest revision of that name. A document from a host whose script
+    was never imported still records its version string — the link is a bonus,
+    not a requirement (ADR-0011 §6).
+    """
+    if draft.acquisition_software_hash is not None:
+        row = _control_software_row(
+            session,
+            sha256=draft.acquisition_software_hash,
+            name=draft.acquisition_software_name,
+        ) or _control_software_row(session, sha256=draft.acquisition_software_hash)
+        if row is not None:
+            return row.software_id
+    if draft.acquisition_software_name is not None:
+        named = _control_software_row(session, name=draft.acquisition_software_name)
+        if named is not None:
+            return named.software_id
+    return None
+
+
 def _firmware_info(session: Session, row: FirmwareImage) -> FirmwareImageInfo:
     assert row.firmware_id is not None
     register_map = _register_map_row(session, row)
@@ -365,6 +400,71 @@ def _mode_info(session: Session, row: BackendMode) -> BackendModeInfo:
         profile_names=tuple(item.name for item in profiles),
         defaults=row.defaults,
         description=row.description,
+    )
+
+
+def _snapshot_info(row: RuntimeSnapshot) -> SnapshotInfo:
+    assert row.snapshot_id is not None
+    return SnapshotInfo(
+        id=row.snapshot_id,
+        run_id=row.run_id,
+        source=row.source,
+        resolved=row.resolved,
+        effective=row.effective,
+        profile_id=row.profile_id,
+        profile_sha256=row.profile_sha256,
+    )
+
+
+def _session_report_info(row: SessionReport) -> SessionReportInfo:
+    assert row.report_id is not None
+    return SessionReportInfo(
+        id=row.report_id,
+        run_id=row.run_id,
+        path=row.path or "",
+        sha256=row.sha256 or "",
+        status=row.status,
+        exit_code=row.exit_code,
+        error=row.error,
+        packets=row.packets,
+        rate_mb_s=row.rate_mb_s,
+    )
+
+
+def _pointing_info(row: Pointing) -> PointingInfo:
+    assert row.pointing_id is not None
+    return PointingInfo(
+        id=row.pointing_id,
+        run_id=row.run_id,
+        source=row.source,
+        pass_id=row.pass_id,
+        feed_id=row.feed_id,
+        utc=row.utc,
+        ra_deg=row.ra_deg,
+        dec_deg=row.dec_deg,
+        alt_deg=row.alt_deg,
+        az_deg=row.az_deg,
+        epoch=row.epoch,
+        anchor_sha256=row.anchor_sha256,
+    )
+
+
+def _environment_info(row: SoftwareEnvironment) -> EnvironmentInfo:
+    assert row.env_id is not None
+    return EnvironmentInfo(
+        id=row.env_id,
+        run_id=row.run_id,
+        host=row.host,
+        os=row.os,
+        kernel=row.kernel,
+        cpu=row.cpu,
+        python=row.python,
+        gcc=row.gcc,
+        hdf_version=row.hdf_version,
+        numpy_version=row.numpy_version,
+        astropy_version=row.astropy_version,
+        acquisition_software_id=row.acquisition_software_id,
+        acquisition_software_hash=row.acquisition_software_hash,
     )
 
 
@@ -1205,6 +1305,175 @@ class SqlCatalog:
                 )
                 for row in rows
             ]
+
+    # --------------------------------------------------------- execution detail
+
+    def record_snapshot(self, *, run_name: str, draft: SnapshotDraft) -> SnapshotInfo:
+        """Record what was written to the board (and whether it read back)."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            profile = (
+                None
+                if draft.profile_name is None
+                else _config_profile_row_or_raise(session, draft.profile_name)
+            )
+            # the profile hash is what makes the snapshot reproducible: when the
+            # caller names a profile, its hash comes from the row, not from the
+            # caller's memory of it
+            profile_sha256 = draft.profile_sha256
+            if profile_sha256 is None and profile is not None:
+                profile_sha256 = profile.sha256
+            row = RuntimeSnapshot(
+                run_id=run.run_id,
+                profile_id=None if profile is None else profile.profile_id,
+                profile_sha256=profile_sha256,
+                resolved=draft.resolved,
+                effective=draft.effective,
+                source=str(draft.source),
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return _snapshot_info(row)
+
+    def list_snapshots(self, *, run_name: str) -> list[SnapshotInfo]:
+        """List the runtime snapshots of a run, newest first."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            rows = session.exec(
+                select(RuntimeSnapshot)
+                .where(col(RuntimeSnapshot.run_id) == run.run_id)
+                .order_by(col(RuntimeSnapshot.created_at).desc())
+            ).all()
+            return [_snapshot_info(row) for row in rows]
+
+    def add_session_report(self, *, run_name: str, draft: SessionReportDraft) -> SessionReportInfo:
+        """Record one acquisition report (one per pass, typically)."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            row = SessionReport(
+                run_id=run.run_id,
+                path=draft.path,
+                sha256=draft.sha256,
+                status=draft.status,
+                exit_code=draft.exit_code,
+                error=draft.error,
+                adc_configured=draft.adc_configured,
+                ddc_centre_freq_hz=draft.ddc_centre_freq_hz,
+                spead_dest_ip=draft.spead_dest_ip,
+                spead_dest_port=draft.spead_dest_port,
+                acc_cnt_first=draft.acc_cnt_first,
+                acc_cnt_second=draft.acc_cnt_second,
+                packets=draft.packets,
+                rate_mb_s=draft.rate_mb_s,
+                warnings=draft.warnings,
+                raw=draft.raw,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return _session_report_info(row)
+
+    def list_session_reports(self, *, run_name: str) -> list[SessionReportInfo]:
+        """List the acquisition reports of a run, oldest first."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            rows = session.exec(
+                select(SessionReport)
+                .where(col(SessionReport.run_id) == run.run_id)
+                .order_by(col(SessionReport.recorded_at))
+            ).all()
+            return [_session_report_info(row) for row in rows]
+
+    def add_pointing(self, *, run_name: str, draft: PointingDraft) -> PointingInfo:
+        """Record one pointing: the plan of a pass, a tracker sample, a cache."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            pass_id: int | None = None
+            if draft.ordinal is not None:
+                pass_row = session.exec(
+                    select(RunPass).where(
+                        col(RunPass.run_id) == run.run_id,
+                        col(RunPass.ordinal) == draft.ordinal,
+                    )
+                ).first()
+                if pass_row is None:
+                    raise UnknownArtifactError(
+                        f"run {run_name!r} has no pass {draft.ordinal}: record the pass first"
+                    )
+                pass_id = pass_row.pass_id
+            row = Pointing(
+                run_id=run.run_id,
+                pass_id=pass_id,
+                feed_id=draft.feed_id,
+                utc=_as_utc(draft.utc),
+                ra_deg=draft.ra_deg,
+                dec_deg=draft.dec_deg,
+                alt_deg=draft.alt_deg,
+                az_deg=draft.az_deg,
+                epoch=draft.epoch,
+                source=str(draft.source),
+                anchor_sha256=draft.anchor_sha256,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return _pointing_info(row)
+
+    def list_pointing(self, *, run_name: str) -> list[PointingInfo]:
+        """List the pointing records of a run, ordered by time."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            rows = session.exec(
+                select(Pointing)
+                .where(col(Pointing.run_id) == run.run_id)
+                .order_by(nullslast(col(Pointing.utc)), col(Pointing.pointing_id))
+            ).all()
+            return [_pointing_info(row) for row in rows]
+
+    def record_environment(self, *, run_name: str, draft: EnvironmentDraft) -> EnvironmentInfo:
+        """Record the software environment of the control side (newest wins)."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            row = SoftwareEnvironment(
+                run_id=run.run_id,
+                host=draft.host,
+                os=draft.os,
+                kernel=draft.kernel,
+                cpu=draft.cpu,
+                python=draft.python,
+                gcc=draft.gcc,
+                hdf_version=draft.hdf_version,
+                numpy_version=draft.numpy_version,
+                astropy_version=draft.astropy_version,
+                acquisition_software_id=_link_control_software(session, draft),
+                acquisition_software_hash=draft.acquisition_software_hash,
+                other_python=draft.other_python,
+                other_c=draft.other_c,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return _environment_info(row)
+
+    def get_environment(self, *, run_name: str) -> EnvironmentInfo | None:
+        """Return the newest environment recorded for a run."""
+        with Session(self._engine) as session:
+            run = _run_row_or_raise(session, run_name)
+            assert run.run_id is not None
+            row = session.exec(
+                select(SoftwareEnvironment)
+                .where(col(SoftwareEnvironment.run_id) == run.run_id)
+                .order_by(col(SoftwareEnvironment.recorded_at).desc())
+            ).first()
+            return None if row is None else _environment_info(row)
 
     # ---------------------------------------------------------------- products
 

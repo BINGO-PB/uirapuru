@@ -5,7 +5,8 @@ SQLModel tables of the telescope catalog (ADR-0011 §3–§7): inventory (`site`
 (`firmware_image`, `register_map`, `control_software`, `config_profile`,
 `backend_mode`, `backend_mode_profile`), people and planning (`person`,
 `account`, `project`, `membership`, `observation_request`, `procedure`),
-execution (`session_run`, `run_pass`) and products/provenance (`product`,
+execution (`session_run`, `run_pass`, `runtime_snapshot`, `session_report`,
+`pointing`, `software_environment`) and products/provenance (`product`,
 `product_location`, `product_lineage`, `pipeline_run`, `pipeline_run_io`,
 `release`, `release_product`).
 
@@ -44,6 +45,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Float,
+    Index,
     SmallInteger,
     UniqueConstraint,
 )
@@ -536,8 +538,111 @@ class RunPass(SQLModel, table=True):
     description: str | None = None
 
 
+class RuntimeSnapshot(SQLModel, table=True):
+    """What was actually written to the board — and what it read back.
+
+    ``resolved`` is the merged intent (defaults < profile < CLI) and
+    ``effective`` is the device readback; keeping them apart is what makes "we
+    asked for X and the board shows Y" representable instead of assumed away.
+    """
+
+    __tablename__ = "runtime_snapshot"
+
+    snapshot_id: int | None = Field(default=None, primary_key=True)
+    run_id: int = Field(foreign_key="session_run.run_id", ondelete="CASCADE", index=True)
+    profile_id: int | None = Field(
+        default=None, foreign_key="config_profile.profile_id", ondelete="SET NULL"
+    )
+    profile_sha256: str | None = None
+    resolved: dict[str, Any] = Field(sa_column=_json_column(nullable=False))
+    effective: dict[str, Any] | None = Field(default=None, sa_column=_json_column())
+    source: str
+    created_at: datetime = _created_at_field()
+
+
+class SessionReport(SQLModel, table=True):
+    """Normalised acquisition report (``data/sessao_<UTC>.json``).
+
+    ``raw`` keeps the whole document: the typed columns answer the questions the
+    catalog asks today, and the raw copy keeps the ones nobody has asked yet.
+    """
+
+    __tablename__ = "session_report"
+
+    report_id: int | None = Field(default=None, primary_key=True)
+    run_id: int = Field(foreign_key="session_run.run_id", ondelete="CASCADE", index=True)
+    path: str | None = None
+    sha256: str | None = None
+    status: str | None = None
+    exit_code: int | None = None
+    error: str | None = None
+    adc_configured: bool | None = None
+    ddc_centre_freq_hz: float | None = Field(default=None, sa_type=Float)
+    spead_dest_ip: str | None = None
+    spead_dest_port: int | None = None
+    acc_cnt_first: int | None = Field(default=None, sa_type=BigInteger)
+    acc_cnt_second: int | None = Field(default=None, sa_type=BigInteger)
+    packets: int | None = Field(default=None, sa_type=BigInteger)
+    rate_mb_s: float | None = Field(default=None, sa_type=Float)
+    warnings: list[Any] | None = Field(default=None, sa_column=_json_column())
+    raw: dict[str, Any] | None = Field(default=None, sa_column=_json_column())
+    recorded_at: datetime = _created_at_field()
+
+
+class Pointing(SQLModel, table=True):
+    """One pointing record: the plan of a pass, a tracker sample or a cache.
+
+    A *sample series* deliberately does not live here (≈86k rows a day for a
+    drift scan); the catalog keeps the plan and the periodic summaries, and the
+    time series stays in the file (ADR-0011 §6, sizing note).
+    """
+
+    __tablename__ = "pointing"
+
+    pointing_id: int | None = Field(default=None, primary_key=True)
+    run_id: int = Field(foreign_key="session_run.run_id", ondelete="CASCADE")
+    pass_id: int | None = Field(default=None, foreign_key="run_pass.pass_id", ondelete="CASCADE")
+    feed_id: int | None = Field(default=None, foreign_key="feed.feed_id", ondelete="SET NULL")
+    utc: datetime | None = Field(default=None, sa_column=_timestamp())
+    ra_deg: float | None = Field(default=None, sa_type=Float)
+    dec_deg: float | None = Field(default=None, sa_type=Float)
+    alt_deg: float | None = Field(default=None, sa_type=Float)
+    az_deg: float | None = Field(default=None, sa_type=Float)
+    epoch: str | None = None
+    source: str
+    anchor_sha256: str | None = None
+    verified_at: datetime | None = Field(default=None, sa_column=_timestamp())
+
+    __table_args__ = (Index("ix_pointing_run_utc", "run_id", "utc"),)
+
+
+class SoftwareEnvironment(SQLModel, table=True):
+    """Control-side versions: a cache of what the SDHDF file already records."""
+
+    __tablename__ = "software_environment"
+
+    env_id: int | None = Field(default=None, primary_key=True)
+    run_id: int = Field(foreign_key="session_run.run_id", ondelete="CASCADE", index=True)
+    host: str | None = None
+    os: str | None = None
+    kernel: str | None = None
+    cpu: str | None = None
+    python: str | None = None
+    gcc: str | None = None
+    hdf_version: str | None = None
+    numpy_version: str | None = None
+    astropy_version: str | None = None
+    acquisition_software_id: int | None = Field(
+        default=None, foreign_key="control_software.software_id", ondelete="SET NULL"
+    )
+    acquisition_software_hash: str | None = None
+    other_python: list[Any] | None = Field(default=None, sa_column=_json_column())
+    other_c: list[Any] | None = Field(default=None, sa_column=_json_column())
+    recorded_at: datetime = _created_at_field()
+
+
 # --------------------------------------------------------------------------- #
-# E. Products and provenance
+# F. Products and provenance
 # --------------------------------------------------------------------------- #
 
 
@@ -693,6 +798,10 @@ def catalog_models() -> Sequence[type[SQLModel]]:
         Procedure,
         SessionRun,
         RunPass,
+        RuntimeSnapshot,
+        SessionReport,
+        Pointing,
+        SoftwareEnvironment,
         Product,
         ProductLocation,
         ProductLineage,

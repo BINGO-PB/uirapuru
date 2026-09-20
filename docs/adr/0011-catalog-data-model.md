@@ -709,3 +709,80 @@ accepts as long as the column is nullable.
 Still open (unchanged from §12): pointing sampling and `runtime_snapshot` (F3),
 `calibration`, automatic lineage and DOI/manifest (F4), and the retirement of the
 superseded SQLModel catalog inside `bingo_sdhdf_files`.
+
+
+## 16. Implemented in F3 — execution detail (2026-09-20)
+
+What F1 deliberately left out: what was programmed on the board, what the session
+actually did, where it pointed and on what software it ran. Four tables and the
+readers that fill them, plus Alembic `0004_f3` and the `catalog run …` verbs:
+
+| Table | Question it answers |
+|---|---|
+| `runtime_snapshot` | which configuration was *written* to the board, and what the board *read back* |
+| `session_report` | what the session reported (exit code, error, ADC state, packets, rate) |
+| `pointing` | where the telescope pointed, per pass |
+| `software_environment` | kernel, python, numpy, HDF5, compiler, acquisition software |
+
+Decisions worth keeping:
+
+- **The intent and the readback are different facts, and both are kept.**
+  `runtime_snapshot.resolved` is the decision (defaults < profile < CLI) and
+  `effective` is the board's own answer, recorded with `source =
+  device_readback`. Keeping them apart makes "we asked for X and the board shows
+  Y" — the classic register that silently did not take — *representable* instead
+  of invisible. When the board cannot be read back the run simply has no
+  `effective` snapshot, which is a visible absence, not an assumed equality.
+- **The profile hash is taken from the profile row**, not from the caller's
+  memory of it: the snapshot points at `config_profile`, and
+  `runtime_snapshot.profile_sha256` is the immutable truth of what that session
+  used (profiles themselves are edited in place — §15). An unknown profile name
+  is refused, because a snapshot that names a profile nobody imported is a
+  promise the catalog cannot keep.
+- **Pointing is per pass, not a series.** A 24 h drift scan at 1 Hz would be
+  ~86k rows per session (§6 sizing note), so the catalog stores the *plan* of a
+  pass, occasional tracker samples and file caches — `source` says which — and
+  leaves the series in the file. `ordinal` is resolved to `pass_id` at insert
+  time: pointing always names the pass it belongs to, or it is refused.
+- **A failed session is the interesting one.** The reader of
+  `data/sessao_<UTC>.json` is deliberately tolerant: a missing or null block
+  yields empty columns instead of an exception, so `status = atencao` with
+  `acquisition.status = parse_error` is *recordable* — which is the whole point
+  of recording reports. The typed columns (exit code, error, ADC state, SPEAD
+  destination, the `acc_cnt` pair, packets, rate) answer the questions the
+  catalog asks; the entire normalised document stays in `raw`, so the
+  normalisation stays revisable. Only an unreadable file or a non-object
+  document is an error.
+  The rate arrives as `"56.7 MB/s"` and is stored as the number: the unit
+  travels with the value in the report, and a column that cannot be compared
+  numerically would be useless.
+- **The environment links the software by *revision*, not by name.** The
+  document's `(name, hash)` is resolved to a `control_software` row when both
+  match, then by hash alone, then by name (the newest revision) — and the version
+  string is recorded either way: what ran is a fact of the run, what can be
+  inspected from the catalog is a bonus. An unregistered script therefore costs
+  the link, never the row (§15 keeps the same rule for modes).
+- **`--probe` is a convenience with a caveat.** `local_environment()` reports the
+  process that runs the command, which is only the control host when the operator
+  is on it; the control host's own document always wins over the probe. The
+  honest alternative — reading a kernel version from a different machine — is not
+  offered.
+
+Two more `alembic --autogenerate` defects, documented in `0004_f3`:
+
+1. the JSONB variant renders `astext_type=Text()` with `Text` unqualified — it
+   must be `sa.Text()` (again, §15);
+2. autogenerate *again* proposes dropping and recreating the foreign keys of
+   `session_run` (`backend_id`, `mode_id`). This is a **false positive**: those
+   constraints exist (revision `0003_f2` added them inline with `ALTER TABLE …
+   ADD COLUMN … REFERENCES`, which SQLite requires and which Alembic's SQLite
+   reflection does not match against the metadata), and the rendered
+   `drop_constraint(None)` / `create_foreign_key(None)` pair cannot be executed.
+   The block is removed in the migration and the note is repeated there, so the
+   next autogenerate removes it again instead of re-inventing it.
+
+**Not in F3, on purpose: the wiring.** Nothing in this phase writes these rows
+from the control plane. The catalog side is complete and the contracts are
+unchanged, so the recorder can start recording the environment and the session
+report in a later step without a schema move — the deliberate silence is the
+same one §14 ended, and it is the only reason this phase is shippable now.
