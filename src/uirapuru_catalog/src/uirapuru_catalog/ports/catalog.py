@@ -35,8 +35,16 @@ from uirapuru_catalog.domain.models import (
     AccountInfo,
     AntennaInfo,
     BackendInfo,
+    BackendModeDraft,
+    BackendModeInfo,
+    ConfigProfileDraft,
+    ConfigProfileInfo,
+    ControlSoftwareDraft,
+    ControlSoftwareInfo,
     FacilityInfo,
     FeedInfo,
+    FirmwareImageDraft,
+    FirmwareImageInfo,
     HostInfo,
     IoDraft,
     LineageDraft,
@@ -52,6 +60,8 @@ from uirapuru_catalog.domain.models import (
     ProductInfo,
     ProjectInfo,
     ReceiverInfo,
+    RegisterMapDraft,
+    RegisterMapInfo,
     RequestInfo,
     RunDraft,
     RunInfo,
@@ -70,6 +80,15 @@ class RunAlreadyClosedError(RuntimeError):
 
 class UnknownRunError(LookupError):
     """The requested run is not in the catalog."""
+
+
+class UnknownArtifactError(LookupError):
+    """A firmware, register map, script or profile referenced by hash is absent.
+
+    The modes are built out of *content hashes* (ADR-0011 §4), so a typo or a
+    never-imported artefact is a normal operator mistake and gets its own error
+    instead of a foreign-key failure from the database.
+    """
 
 
 class CatalogPort(Protocol):
@@ -187,6 +206,94 @@ class CatalogPort(Protocol):
 
     def list_hosts(self, *, facility_id: int | None = None) -> list[HostInfo]:
         """List the machines, optionally of one facility."""
+        ...
+
+    # --------------------------------------------------------- mode definitions
+
+    def register_firmware(self, draft: FirmwareImageDraft) -> FirmwareImageInfo:
+        """Register a bitstream; the content hash *is* its identity.
+
+        Registering the same hash again is a no-op (the artefact is immutable);
+        the same name with a new hash is a new revision, which is exactly what a
+        recompiled design is.
+        """
+        ...
+
+    def get_firmware(
+        self, *, sha256: str | None = None, name: str | None = None
+    ) -> FirmwareImageInfo:
+        """Return a bitstream by content hash; by name, the newest revision.
+
+        Raises ``UnknownArtifactError`` when neither is registered.
+        """
+        ...
+
+    def list_firmware(self) -> list[FirmwareImageInfo]:
+        """List the registered bitstreams, newest first."""
+        ...
+
+    def register_register_map(self, draft: RegisterMapDraft) -> RegisterMapInfo:
+        """Register the register documentation of a bitstream (one per bitstream).
+
+        Unlike the bitstream, this is a *derived* artefact: regenerating it (a
+        better generator, more detail) replaces the row instead of piling up
+        revisions. The bitstream it describes never changes.
+        """
+        ...
+
+    def get_register_map(self, *, firmware_sha256: str) -> RegisterMapInfo:
+        """Return the register map of a bitstream; ``UnknownArtifactError`` if none."""
+        ...
+
+    def register_control_software(self, draft: ControlSoftwareDraft) -> ControlSoftwareInfo:
+        """Register a control script (identity: ``(name, sha256)``)."""
+        ...
+
+    def get_control_software(
+        self, *, sha256: str | None = None, name: str | None = None
+    ) -> ControlSoftwareInfo:
+        """Return a control script by hash; by name, the newest revision."""
+        ...
+
+    def list_control_software(self) -> list[ControlSoftwareInfo]:
+        """List the registered control scripts."""
+        ...
+
+    def register_config_profile(self, draft: ConfigProfileDraft) -> ConfigProfileInfo:
+        """Register a configuration profile, keyed by name.
+
+        A profile is *edited*, not compiled: re-importing a changed file updates
+        the row. What a specific run used is recorded per run by
+        ``runtime_snapshot.profile_sha256`` (F3), which is where the immutable
+        truth of a session lives.
+        """
+        ...
+
+    def get_config_profile(
+        self, *, name: str | None = None, sha256: str | None = None
+    ) -> ConfigProfileInfo:
+        """Return a configuration profile by name or content hash."""
+        ...
+
+    def list_config_profiles(self) -> list[ConfigProfileInfo]:
+        """List the registered configuration profiles."""
+        ...
+
+    def define_backend_mode(self, draft: BackendModeDraft) -> BackendModeInfo:
+        """Register (or redefine) a backend mode inside a facility.
+
+        Redefining a name updates the triple and *replaces* the profile links:
+        the mode means "these artefacts now", and the history of what a past run
+        used lives in the run, not here.
+        """
+        ...
+
+    def get_backend_mode(self, *, name: str, facility_id: int | None = None) -> BackendModeInfo:
+        """Return the mode ``name``; ``UnknownArtifactError`` when unknown."""
+        ...
+
+    def list_backend_modes(self, *, facility_id: int | None = None) -> list[BackendModeInfo]:
+        """List the backend modes, optionally of one facility."""
         ...
 
     def ensure_project(

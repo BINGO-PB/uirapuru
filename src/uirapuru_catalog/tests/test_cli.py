@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
 from typer.testing import CliRunner
 
+from uirapuru_catalog.application.hashing import sha256_file
 from uirapuru_catalog.cli.main import app
 
 runner = CliRunner()
@@ -406,3 +408,107 @@ def test_inventory_refuses_an_unknown_vocabulary(db_url: str) -> None:
 
     assert result.exit_code != 0
     assert "unknown HostRole" in result.output
+
+
+def _design_files(tmp_path: Path, *, digest: str | None = None) -> dict[str, Path]:
+    """Write a synthetic design: bitstream, documentation, script and profile."""
+    bitstream = tmp_path / "design_x.fpg"
+    bitstream.write_bytes(b"bitstream-bytes")
+    document = {
+        "firmware": {
+            "name": "design_x",
+            "file": {
+                "path": str(bitstream),
+                "size_bytes": 15,
+                "md5": "d41d8cd98f00b204e9800998ecf8427e",
+                "sha256": digest or sha256_file(bitstream),
+            },
+            "register_count": 1,
+            "generator": "scripts/fpg_registers_doc.py",
+            "generated_at": "2026-09-18 15:18:20",
+        },
+        "registers": {"clk_mhz": {"access": "read"}},
+    }
+    doc = tmp_path / "design_x.yaml"
+    doc.write_text(yaml.safe_dump(document), encoding="utf-8")
+    script = tmp_path / "design_x.py"
+    script.write_text(
+        "#!/usr/bin/env python2.7\nimport argparse\nparser.add_argument('--acquire')\n",
+        encoding="utf-8",
+    )
+    profile = tmp_path / "design_x.config.yaml"
+    profile.write_text("adc:\n  data_mode: adc\n", encoding="utf-8")
+    return {"bitstream": bitstream, "doc": doc, "script": script, "profile": profile}
+
+
+def test_import_design_then_list_artefacts_and_modes(db_url: str, tmp_path: Path) -> None:
+    """One command imports the whole design; then it is answerable by hash."""
+    _init(db_url)
+    runner.invoke(
+        app,
+        [
+            "add",
+            "site",
+            "--name",
+            "Uirapuru",
+            "--latitude",
+            "-7.27",
+            "--longitude",
+            "-36.83",
+            "--elevation",
+            "550",
+            "--db-url",
+            db_url,
+        ],
+    )
+    runner.invoke(
+        app, ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url]
+    )
+    files = _design_files(tmp_path)
+
+    result = runner.invoke(
+        app,
+        [
+            "import",
+            "design",
+            "--name",
+            "design_x",
+            "--facility-id",
+            "1",
+            "--doc",
+            str(files["doc"]),
+            "--script",
+            str(files["script"]),
+            "--config",
+            str(files["profile"]),
+            "--db-url",
+            db_url,
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "firmware_id=1" in result.output
+    assert "register_map_id=1" in result.output
+    assert "mode_id=1" in result.output
+
+    artefacts = runner.invoke(app, ["artefacts", "--db-url", db_url])
+    modes = runner.invoke(app, ["modes", "--db-url", db_url])
+
+    assert "firmware" in artefacts.output
+    assert "script" in artefacts.output
+    assert "profile" in artefacts.output
+    assert "design_x" in modes.output
+    assert sha256_file(files["bitstream"])[:12] in modes.output
+
+
+def test_import_refuses_a_stale_document(db_url: str, tmp_path: Path) -> None:
+    """A documentation that no longer matches its .fpg fails the import."""
+    _init(db_url)
+    files = _design_files(tmp_path, digest="a" * 64)
+
+    result = runner.invoke(
+        app, ["import", "firmware", "--doc", str(files["doc"]), "--db-url", db_url]
+    )
+
+    assert result.exit_code == 1
+    assert "the bitstream changed" in result.output

@@ -28,6 +28,13 @@ from uirapuru_catalog.adapters.sql.schema import (
     schema_status,
     upgrade_schema,
 )
+from uirapuru_catalog.application.firmware_doc import (
+    FirmwareDoc,
+    FirmwareDocError,
+    describe_control_software,
+    load_config_profile,
+    load_firmware_doc,
+)
 from uirapuru_catalog.application.hashing import sha256_file
 from uirapuru_catalog.application.verify import verify_products
 from uirapuru_catalog.config import database_origin, resolve_db_url
@@ -44,8 +51,17 @@ from uirapuru_catalog.domain.enums import (
     SourceKind,
     StreamTransport,
 )
-from uirapuru_catalog.domain.models import PassDraft, ProductDraft, RunDraft
-from uirapuru_catalog.ports.catalog import RunAlreadyClosedError, UnknownRunError
+from uirapuru_catalog.domain.models import (
+    BackendModeDraft,
+    PassDraft,
+    ProductDraft,
+    RunDraft,
+)
+from uirapuru_catalog.ports.catalog import (
+    RunAlreadyClosedError,
+    UnknownArtifactError,
+    UnknownRunError,
+)
 
 app = typer.Typer(
     help="Uirapuru telescope catalog: inventory, runs, products and provenance.",
@@ -54,9 +70,14 @@ app = typer.Typer(
 db_app = typer.Typer(help="Schema lifecycle (provision, inspect, upgrade).", no_args_is_help=True)
 add_app = typer.Typer(help="Create or ensure inventory/identity rows.", no_args_is_help=True)
 run_app = typer.Typer(help="Open, annotate and close observation runs.", no_args_is_help=True)
+import_app = typer.Typer(
+    help="Import the artefacts of a design (firmware, registers, profile, script).",
+    no_args_is_help=True,
+)
 app.add_typer(db_app, name="db")
 app.add_typer(add_app, name="add")
 app.add_typer(run_app, name="run")
+app.add_typer(import_app, name="import")
 
 _DB_URL_HELP = "Database URL. Falls back to UIRAPURU_CATALOG_DB_URL, then to a local catalog.db."
 
@@ -374,6 +395,161 @@ def _host_role(role: str) -> HostRole:
     return parsed
 
 
+def _firmware_sha(catalog: SqlCatalog, key: str) -> str:
+    """Accept a content hash *or* a design name and return the hash."""
+    try:
+        return catalog.get_firmware(sha256=key).sha256
+    except UnknownArtifactError:
+        return catalog.get_firmware(name=key).sha256
+
+
+def _script_sha(catalog: SqlCatalog, key: str) -> str:
+    """Accept a content hash *or* a script name and return the hash."""
+    try:
+        return catalog.get_control_software(sha256=key).sha256
+    except UnknownArtifactError:
+        return catalog.get_control_software(name=key).sha256
+
+
+@add_app.command("mode")
+def add_mode(
+    facility_id: int = typer.Option(..., help="Facility the mode belongs to."),
+    name: str = typer.Option(..., help="Mode name, e.g. 'uirapuru_decimation8_1k'."),
+    firmware: str = typer.Option(..., help="Bitstream sha256 or design name."),
+    script: str = typer.Option(..., help="Control software sha256 or script name."),
+    profile: list[str] = typer.Option(
+        None, "--profile", help="Configuration profile name/hash (repeatable)."
+    ),
+    backend_model: str | None = typer.Option(None, help="Backend family this mode targets."),
+    description: str | None = typer.Option(None),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Define a backend mode from artefacts that are already registered."""
+    catalog = _catalog(db_url)
+    firmware_sha = _firmware_sha(catalog, firmware)
+    mode = catalog.define_backend_mode(
+        BackendModeDraft(
+            facility_id=facility_id,
+            name=name,
+            firmware_sha256=firmware_sha,
+            register_map_sha256="",  # taken from the firmware, which is unique
+            control_software_sha256=_script_sha(catalog, script),
+            backend_model=backend_model,
+            profiles=tuple(profile or ()),
+            description=description,
+        )
+    )
+    names = ",".join(mode.profile_names) or "-"
+    typer.echo(
+        f"mode_id={mode.id}  {mode.name}  firmware={mode.firmware_sha256[:12]}  "
+        f"script={mode.control_software_sha256[:12]}  profiles={names}"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# import
+# --------------------------------------------------------------------------- #
+
+
+def _import_firmware(catalog: SqlCatalog, doc: Path, *, verify: bool) -> FirmwareDoc:
+    """Register the firmware and the register map described by ``doc``."""
+    try:
+        firmware_doc = load_firmware_doc(doc, verify_bitstream=verify)
+    except FirmwareDocError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    image = catalog.register_firmware(firmware_doc.firmware)
+    register_map = catalog.register_register_map(firmware_doc.register_map)
+    if not verify:
+        typer.echo("warning: the bitstream hash was taken from the document (not recomputed)")
+    elif not firmware_doc.bitstream_checked:
+        typer.echo("note: the .fpg is not reachable here; the documented hash was used")
+    typer.echo(f"firmware_id={image.id}  {image.name}  sha256={image.sha256}")
+    typer.echo(
+        f"register_map_id={register_map.id}  registers={register_map.register_count}  "
+        f"sha256={register_map.sha256[:12]}"
+    )
+    return firmware_doc
+
+
+@import_app.command("firmware")
+def import_firmware(
+    doc: Path = typer.Option(..., "--doc", help="Register documentation of a .fpg."),
+    no_verify: bool = typer.Option(
+        False, help="Do not recompute the .fpg hash (the document is trusted as it is)."
+    ),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Import a bitstream and its register documentation."""
+    _import_firmware(_catalog(db_url), doc, verify=not no_verify)
+
+
+@import_app.command("profile")
+def import_profile(
+    path: Path = typer.Option(..., "--path", help="Runtime configuration (<design>.config.yaml)."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Import a runtime configuration profile."""
+    draft = load_config_profile(path)
+    profile = _catalog(db_url).register_config_profile(draft)
+    typer.echo(f"profile_id={profile.id}  {profile.name}  sha256={profile.sha256[:12]}")
+
+
+@import_app.command("script")
+def import_script(
+    path: Path = typer.Option(..., "--path", help="Control script (py2.7 + casperfpga)."),
+    version: str | None = typer.Option(None, help="Version label of the script."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Import a control script."""
+    draft = describe_control_software(path, version=version)
+    software = _catalog(db_url).register_control_software(draft)
+    typer.echo(
+        f"software_id={software.id}  {software.name}  sha256={software.sha256[:12]}  "
+        f"python={software.python_version or '-'}"
+    )
+
+
+@import_app.command("design")
+def import_design(
+    name: str = typer.Option(..., help="Mode name to define, e.g. 'uirapuru_decimation8_1k'."),
+    facility_id: int = typer.Option(..., help="Facility the mode belongs to."),
+    doc: Path = typer.Option(..., "--doc", help="Register documentation of the .fpg."),
+    script: Path = typer.Option(..., "--script", help="Control script of the design."),
+    config: Path | None = typer.Option(None, "--config", help="Runtime configuration file."),
+    version: str | None = typer.Option(None, help="Version label of the script."),
+    description: str | None = typer.Option(None),
+    no_verify: bool = typer.Option(False, help="Do not recompute the .fpg hash."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Import a whole design and define its backend mode in one step."""
+    catalog = _catalog(db_url)
+    firmware_doc = _import_firmware(catalog, doc, verify=not no_verify)
+    software = catalog.register_control_software(describe_control_software(script, version=version))
+    typer.echo(f"software_id={software.id}  {software.name}  sha256={software.sha256[:12]}")
+    profiles: tuple[str, ...] = ()
+    if config is not None:
+        profile = catalog.register_config_profile(load_config_profile(config))
+        profiles = (profile.name,)
+        typer.echo(f"profile_id={profile.id}  {profile.name}  sha256={profile.sha256[:12]}")
+    mode = catalog.define_backend_mode(
+        BackendModeDraft(
+            facility_id=facility_id,
+            name=name,
+            firmware_sha256=firmware_doc.firmware.sha256,
+            register_map_sha256="",  # taken from the firmware
+            control_software_sha256=software.sha256,
+            profiles=profiles,
+            description=description,
+        )
+    )
+    names = ",".join(mode.profile_names) or "-"
+    typer.echo(
+        f"mode_id={mode.id}  {mode.name}  firmware={mode.firmware_sha256[:12]}  "
+        f"script={mode.control_software_sha256[:12]}  profiles={names}"
+    )
+
+
 # --------------------------------------------------------------------------- #
 # run
 # --------------------------------------------------------------------------- #
@@ -635,6 +811,45 @@ def show_inventory(
         typer.echo(
             f"host      [{host.id}] {host.hostname:<24} role={host.role:<12} "
             f"ip={host.ip_1gbe or '-'}"
+        )
+
+
+@app.command("artefacts")
+def list_artefacts(
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Print the registered bitstreams, control scripts and profiles."""
+    catalog = _catalog(db_url)
+    for image in catalog.list_firmware():
+        typer.echo(
+            f"firmware  {image.sha256[:12]}  {image.name:<32} hw={image.hw_sys or '-':<18} "
+            f"registers={image.register_map_sha256[:12] if image.register_map_sha256 else '-'}"
+        )
+    for software in catalog.list_control_software():
+        typer.echo(
+            f"script    {software.sha256[:12]}  {software.name:<32} "
+            f"python={software.python_version or '-'}"
+        )
+    for profile in catalog.list_config_profiles():
+        typer.echo(f"profile   {profile.sha256[:12]}  {profile.name}")
+
+
+@app.command("modes")
+def list_modes(
+    facility_id: int | None = typer.Option(None, help="Only this facility."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """List the backend modes: which bitstream, registers and script they bind."""
+    modes = _catalog(db_url).list_backend_modes(facility_id=facility_id)
+    if not modes:
+        typer.echo("no modes")
+        return
+    for mode in modes:
+        typer.echo(
+            f"{mode.name:<28} firmware={mode.firmware_sha256[:12]} "
+            f"registers={mode.register_map_sha256[:12]} "
+            f"script={mode.control_software_sha256[:12]} "
+            f"profiles={','.join(mode.profile_names) or '-'}"
         )
 
 

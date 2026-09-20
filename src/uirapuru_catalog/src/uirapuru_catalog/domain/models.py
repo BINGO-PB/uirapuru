@@ -131,6 +131,165 @@ class HostInfo:
 
 
 # --------------------------------------------------------------------------- #
+# Mode definitions: the FPG × register map × control script triple (F2)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class FirmwareImageDraft:
+    """A bitstream (``.fpg``) and what its generated documentation declares.
+
+    ``sha256`` is the content address of the bitstream itself: the same design
+    compiled twice is *not* the same artefact, and only the hash can tell.
+    """
+
+    name: str
+    path: str
+    sha256: str
+    md5: str | None = None
+    size_bytes: int | None = None
+    interface_version: int | None = None
+    hw_sys: str | None = None
+    yellow_blocks: dict[str, object] | None = None
+    checksums: dict[str, object] | None = None
+    design: dict[str, object] | None = None
+    git: dict[str, object] | None = None
+    register_doc_generated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class FirmwareImageInfo:
+    """A registered bitstream, with the documentation that belongs to it."""
+
+    id: int
+    name: str
+    path: str
+    sha256: str
+    md5: str | None = None
+    size_bytes: int | None = None
+    hw_sys: str | None = None
+    register_map_id: int | None = None
+    register_map_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class RegisterMapDraft:
+    """The register documentation generated from a bitstream."""
+
+    firmware_sha256: str
+    path: str
+    sha256: str
+    generator: str | None = None
+    generated_at: datetime | None = None
+    register_count: int | None = None
+    registers: dict[str, object] | None = None
+    constants: dict[str, object] | None = None
+    symbolic_values: dict[str, object] | None = None
+    python_script: dict[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class RegisterMapInfo:
+    """A registered register map."""
+
+    id: int
+    firmware_id: int
+    path: str
+    sha256: str
+    generator: str | None = None
+    register_count: int | None = None
+
+
+@dataclass(frozen=True)
+class ControlSoftwareDraft:
+    """The Python script that configures the board (py2.7 + casperfpga).
+
+    ``contract`` records what the script *accepts* (its argv options) and which
+    interpreter it needs — facts that are extracted from the file, not assumed.
+    """
+
+    name: str
+    path: str
+    sha256: str
+    version: str | None = None
+    python_version: str | None = None
+    contract: dict[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class ControlSoftwareInfo:
+    """A registered control script."""
+
+    id: int
+    name: str
+    path: str
+    sha256: str
+    version: str | None = None
+    python_version: str | None = None
+
+
+@dataclass(frozen=True)
+class ConfigProfileDraft:
+    """A runtime configuration file (``<design>.config.yaml``)."""
+
+    name: str
+    path: str
+    sha256: str
+    values: dict[str, object]
+
+
+@dataclass(frozen=True)
+class ConfigProfileInfo:
+    """A registered configuration profile."""
+
+    id: int
+    name: str
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class BackendModeDraft:
+    """A backend mode: the triple plus the profiles that are valid for it.
+
+    The artefact selections are expressed as **content hashes**, not ids: that
+    is the question the mode has to answer ("which bitstream produced this
+    run"), and it is also what makes the command line usable — hashes are what
+    the importer has just computed.
+    """
+
+    facility_id: int
+    name: str
+    firmware_sha256: str
+    register_map_sha256: str
+    control_software_sha256: str
+    backend_model: str | None = None
+    profiles: tuple[str, ...] = ()
+    defaults: dict[str, object] | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class BackendModeInfo:
+    """A registered backend mode, with the hashes it binds together."""
+
+    id: int
+    facility_id: int
+    name: str
+    firmware_id: int
+    register_map_id: int
+    control_software_id: int
+    firmware_sha256: str
+    register_map_sha256: str
+    control_software_sha256: str
+    backend_model: str | None = None
+    profile_ids: tuple[int, ...] = ()
+    profile_names: tuple[str, ...] = ()
+    defaults: dict[str, object] | None = None
+    description: str | None = None
+
+
+# --------------------------------------------------------------------------- #
 # People and planning
 # --------------------------------------------------------------------------- #
 
@@ -247,6 +406,8 @@ class RunDraft:
 
     name: str
     facility_id: int
+    backend_id: int | None = None
+    mode_id: int | None = None
     requested_by: int | None = None
     session_name: str | None = None
     project_id: int | None = None
@@ -273,6 +434,8 @@ class RunInfo:
     utc_start: datetime | None = None
     utc_end: datetime | None = None
     calibration_mode: str | None = None
+    backend_id: int | None = None
+    mode_id: int | None = None
     project_id: int | None = None
     observer_id: int | None = None
     sdhdf_path: str | None = None

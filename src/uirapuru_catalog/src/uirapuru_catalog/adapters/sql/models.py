@@ -1,11 +1,13 @@
 """src/uirapuru_catalog/src/uirapuru_catalog/adapters/sql/models.py
 
 SQLModel tables of the telescope catalog (ADR-0011 §3–§7): inventory (`site`,
-`facility`, `antenna`, `feed`, `receiver`, `backend`, `host`), people and
-planning (`person`, `account`, `project`, `membership`, `observation_request`,
-`procedure`), execution (`session_run`, `run_pass`) and products/provenance
-(`product`, `product_location`, `product_lineage`, `pipeline_run`,
-`pipeline_run_io`, `release`, `release_product`).
+`facility`, `antenna`, `feed`, `receiver`, `backend`, `host`), mode definitions
+(`firmware_image`, `register_map`, `control_software`, `config_profile`,
+`backend_mode`, `backend_mode_profile`), people and planning (`person`,
+`account`, `project`, `membership`, `observation_request`, `procedure`),
+execution (`session_run`, `run_pass`) and products/provenance (`product`,
+`product_location`, `product_lineage`, `pipeline_run`, `pipeline_run_io`,
+`release`, `release_product`).
 
 Design notes worth keeping in mind while reading:
 
@@ -217,6 +219,130 @@ class Host(SQLModel, table=True):
 
 
 # --------------------------------------------------------------------------- #
+# B. Mode definitions: the FPG × register map × control script triple (F2)
+# --------------------------------------------------------------------------- #
+
+
+class FirmwareImage(SQLModel, table=True):
+    """A bitstream (``.fpg``) and the facts its generated documentation declares.
+
+    ``sha256`` is unique on its own: the bitstream *is* its content, so two rows
+    with the same hash would be the same artefact registered twice. The
+    ``(name, sha256)`` pair is indexed instead of constrained, because a design
+    legitimately has several revisions with the same name.
+    """
+
+    __tablename__ = "firmware_image"
+
+    firmware_id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    path: str
+    sha256: str = Field(index=True, unique=True)
+    md5: str | None = None
+    size_bytes: int | None = Field(default=None, sa_type=BigInteger)
+    interface_version: int | None = None
+    hw_sys: str | None = None
+    yellow_blocks: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    checksums: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    design: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    git: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    register_doc_generated_at: datetime | None = Field(default=None, sa_column=_timestamp())
+    created_at: datetime = _created_at_field()
+
+
+class RegisterMap(SQLModel, table=True):
+    """The register documentation generated from one bitstream (at most one)."""
+
+    __tablename__ = "register_map"
+
+    register_map_id: int | None = Field(default=None, primary_key=True)
+    firmware_id: int = Field(
+        foreign_key="firmware_image.firmware_id",
+        ondelete="CASCADE",
+        index=True,
+        unique=True,
+    )
+    path: str
+    sha256: str = Field(index=True)
+    generator: str | None = None
+    generated_at: datetime | None = Field(default=None, sa_column=_timestamp())
+    register_count: int | None = None
+    registers: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    constants: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    symbolic_values: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    python_script: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+
+
+class ControlSoftware(SQLModel, table=True):
+    """The Python script that configures the board (py2.7 + casperfpga)."""
+
+    __tablename__ = "control_software"
+
+    software_id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    path: str
+    sha256: str = Field(index=True)
+    version: str | None = None
+    python_version: str | None = None
+    contract: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    created_at: datetime = _created_at_field()
+
+    __table_args__ = (UniqueConstraint("name", "sha256", name="uq_control_software_name_sha256"),)
+
+
+class ConfigProfile(SQLModel, table=True):
+    """A runtime configuration file (``<design>.config.yaml``) and its values."""
+
+    __tablename__ = "config_profile"
+
+    profile_id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    path: str
+    sha256: str = Field(index=True)
+    values: dict[str, object] = Field(sa_column=_json_column(nullable=False))
+    created_at: datetime = _created_at_field()
+
+
+class BackendMode(SQLModel, table=True):
+    """One coherent way of observing: firmware × register map × control script.
+
+    This is the row that answers "which bitstream produced this run" — and the
+    reason the three references are ``RESTRICT``: a mode that is used cannot have
+    its artefacts deleted from under it.
+    """
+
+    __tablename__ = "backend_mode"
+
+    mode_id: int | None = Field(default=None, primary_key=True)
+    facility_id: int = Field(foreign_key="facility.facility_id", ondelete="CASCADE", index=True)
+    name: str
+    firmware_id: int = Field(foreign_key="firmware_image.firmware_id", ondelete="RESTRICT")
+    register_map_id: int = Field(foreign_key="register_map.register_map_id", ondelete="RESTRICT")
+    control_software_id: int = Field(
+        foreign_key="control_software.software_id", ondelete="RESTRICT"
+    )
+    backend_model: str | None = None
+    defaults: dict[str, object] | None = Field(default=None, sa_column=_json_column())
+    description: str | None = None
+    created_at: datetime = _created_at_field()
+
+    __table_args__ = (
+        UniqueConstraint("facility_id", "name", name="uq_backend_mode_facility_name"),
+    )
+
+
+class BackendModeProfile(SQLModel, table=True):
+    """Which configuration profiles are valid for which mode."""
+
+    __tablename__ = "backend_mode_profile"
+
+    mode_id: int = Field(foreign_key="backend_mode.mode_id", ondelete="CASCADE", primary_key=True)
+    profile_id: int = Field(
+        foreign_key="config_profile.profile_id", ondelete="CASCADE", primary_key=True
+    )
+
+
+# --------------------------------------------------------------------------- #
 # C. People and planning
 # --------------------------------------------------------------------------- #
 
@@ -331,6 +457,12 @@ class SessionRun(SQLModel, table=True):
     name: str = Field(index=True, unique=True)
     session_name: str | None = Field(default=None, index=True)
     facility_id: int = Field(foreign_key="facility.facility_id", ondelete="RESTRICT", index=True)
+    backend_id: int | None = Field(
+        default=None, foreign_key="backend.backend_id", ondelete="SET NULL"
+    )
+    mode_id: int | None = Field(
+        default=None, foreign_key="backend_mode.mode_id", ondelete="SET NULL"
+    )
     project_id: int | None = Field(
         default=None, foreign_key="project.project_id", ondelete="SET NULL", index=True
     )
@@ -547,6 +679,12 @@ def catalog_models() -> Sequence[type[SQLModel]]:
         Receiver,
         Backend,
         Host,
+        FirmwareImage,
+        RegisterMap,
+        ControlSoftware,
+        ConfigProfile,
+        BackendMode,
+        BackendModeProfile,
         Person,
         Account,
         Project,

@@ -33,8 +33,13 @@ from uirapuru_catalog.adapters.sql.models import (
     Account,
     Antenna,
     Backend,
+    BackendMode,
+    BackendModeProfile,
+    ConfigProfile,
+    ControlSoftware,
     Facility,
     Feed,
+    FirmwareImage,
     Host,
     Membership,
     ObservationRequest,
@@ -47,6 +52,7 @@ from uirapuru_catalog.adapters.sql.models import (
     ProductLocation,
     Project,
     Receiver,
+    RegisterMap,
     RunPass,
     SessionRun,
     Site,
@@ -67,8 +73,16 @@ from uirapuru_catalog.domain.models import (
     AccountInfo,
     AntennaInfo,
     BackendInfo,
+    BackendModeDraft,
+    BackendModeInfo,
+    ConfigProfileDraft,
+    ConfigProfileInfo,
+    ControlSoftwareDraft,
+    ControlSoftwareInfo,
     FacilityInfo,
     FeedInfo,
+    FirmwareImageDraft,
+    FirmwareImageInfo,
     HostInfo,
     IoDraft,
     LineageDraft,
@@ -84,12 +98,18 @@ from uirapuru_catalog.domain.models import (
     ProductInfo,
     ProjectInfo,
     ReceiverInfo,
+    RegisterMapDraft,
+    RegisterMapInfo,
     RequestInfo,
     RunDraft,
     RunInfo,
     SiteInfo,
 )
-from uirapuru_catalog.ports.catalog import RunAlreadyClosedError, UnknownRunError
+from uirapuru_catalog.ports.catalog import (
+    RunAlreadyClosedError,
+    UnknownArtifactError,
+    UnknownRunError,
+)
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -185,6 +205,166 @@ def _host_info(row: Host) -> HostInfo:
         serial_device=row.serial_device,
         os=row.os,
         notes=row.notes,
+    )
+
+
+def _firmware_row(
+    session: Session, *, sha256: str | None = None, name: str | None = None
+) -> FirmwareImage | None:
+    """Find a bitstream by hash, or the newest revision of a design name."""
+    if sha256 is not None:
+        return session.exec(
+            select(FirmwareImage).where(col(FirmwareImage.sha256) == sha256)
+        ).first()
+    if name is not None:
+        return session.exec(
+            select(FirmwareImage)
+            .where(col(FirmwareImage.name) == name)
+            .order_by(col(FirmwareImage.created_at).desc())
+        ).first()
+    return None
+
+
+def _firmware_row_or_raise(session: Session, sha256: str) -> FirmwareImage:
+    row = _firmware_row(session, sha256=sha256)
+    if row is None:
+        raise UnknownArtifactError(f"unknown firmware {sha256!r}")
+    return row
+
+
+def _register_map_row(session: Session, firmware: FirmwareImage) -> RegisterMap | None:
+    assert firmware.firmware_id is not None
+    return session.exec(
+        select(RegisterMap).where(col(RegisterMap.firmware_id) == firmware.firmware_id)
+    ).first()
+
+
+def _control_software_row(
+    session: Session, *, sha256: str | None = None, name: str | None = None
+) -> ControlSoftware | None:
+    """Find a script by ``(name, sha256)``, by hash, or the newest of a name."""
+    if sha256 is not None:
+        statement = select(ControlSoftware).where(col(ControlSoftware.sha256) == sha256)
+        if name is not None:
+            statement = statement.where(col(ControlSoftware.name) == name)
+        return session.exec(statement).first()
+    if name is not None:
+        return session.exec(
+            select(ControlSoftware)
+            .where(col(ControlSoftware.name) == name)
+            .order_by(col(ControlSoftware.created_at).desc())
+        ).first()
+    return None
+
+
+def _control_software_row_or_raise(session: Session, sha256: str) -> ControlSoftware:
+    row = _control_software_row(session, sha256=sha256)
+    if row is None:
+        raise UnknownArtifactError(f"unknown control software {sha256!r}")
+    return row
+
+
+def _config_profile_row(
+    session: Session, *, name: str | None = None, sha256: str | None = None
+) -> ConfigProfile | None:
+    if name is not None:
+        return session.exec(select(ConfigProfile).where(col(ConfigProfile.name) == name)).first()
+    if sha256 is not None:
+        return session.exec(
+            select(ConfigProfile).where(col(ConfigProfile.sha256) == sha256)
+        ).first()
+    return None
+
+
+def _config_profile_row_or_raise(session: Session, key: str) -> ConfigProfile:
+    """Resolve a profile by name *or* by content hash (both are accepted)."""
+    row = _config_profile_row(session, name=key) or _config_profile_row(session, sha256=key)
+    if row is None:
+        raise UnknownArtifactError(f"unknown config profile {key!r}")
+    return row
+
+
+def _firmware_info(session: Session, row: FirmwareImage) -> FirmwareImageInfo:
+    assert row.firmware_id is not None
+    register_map = _register_map_row(session, row)
+    return FirmwareImageInfo(
+        id=row.firmware_id,
+        name=row.name,
+        path=row.path,
+        sha256=row.sha256,
+        md5=row.md5,
+        size_bytes=row.size_bytes,
+        hw_sys=row.hw_sys,
+        register_map_id=None if register_map is None else register_map.register_map_id,
+        register_map_sha256=None if register_map is None else register_map.sha256,
+    )
+
+
+def _register_map_info(row: RegisterMap) -> RegisterMapInfo:
+    assert row.register_map_id is not None
+    return RegisterMapInfo(
+        id=row.register_map_id,
+        firmware_id=row.firmware_id,
+        path=row.path,
+        sha256=row.sha256,
+        generator=row.generator,
+        register_count=row.register_count,
+    )
+
+
+def _control_software_info(row: ControlSoftware) -> ControlSoftwareInfo:
+    assert row.software_id is not None
+    return ControlSoftwareInfo(
+        id=row.software_id,
+        name=row.name,
+        path=row.path,
+        sha256=row.sha256,
+        version=row.version,
+        python_version=row.python_version,
+    )
+
+
+def _config_profile_info(row: ConfigProfile) -> ConfigProfileInfo:
+    assert row.profile_id is not None
+    return ConfigProfileInfo(id=row.profile_id, name=row.name, path=row.path, sha256=row.sha256)
+
+
+def _mode_info(session: Session, row: BackendMode) -> BackendModeInfo:
+    """Build the info of a mode, resolving the hashes and profile names."""
+    assert row.mode_id is not None
+    firmware = session.get(FirmwareImage, row.firmware_id)
+    register_map = session.get(RegisterMap, row.register_map_id)
+    software = session.get(ControlSoftware, row.control_software_id)
+    profile_ids = [
+        link.profile_id
+        for link in session.exec(
+            select(BackendModeProfile).where(col(BackendModeProfile.mode_id) == row.mode_id)
+        ).all()
+    ]
+    profiles = (
+        session.exec(
+            select(ConfigProfile)
+            .where(col(ConfigProfile.profile_id).in_(profile_ids))
+            .order_by(col(ConfigProfile.name))
+        ).all()
+        if profile_ids
+        else []
+    )
+    return BackendModeInfo(
+        id=row.mode_id,
+        facility_id=row.facility_id,
+        name=row.name,
+        firmware_id=row.firmware_id,
+        register_map_id=row.register_map_id,
+        control_software_id=row.control_software_id,
+        firmware_sha256="" if firmware is None else firmware.sha256,
+        register_map_sha256="" if register_map is None else register_map.sha256,
+        control_software_sha256="" if software is None else software.sha256,
+        backend_model=row.backend_model,
+        profile_ids=tuple(item.profile_id for item in profiles if item.profile_id is not None),
+        profile_names=tuple(item.name for item in profiles),
+        defaults=row.defaults,
+        description=row.description,
     )
 
 
@@ -464,6 +644,223 @@ class SqlCatalog:
                 statement = statement.where(col(Host.facility_id) == facility_id)
             return [_host_info(row) for row in session.exec(statement).all()]
 
+    # --------------------------------------------------------- mode definitions
+
+    def register_firmware(self, draft: FirmwareImageDraft) -> FirmwareImageInfo:
+        """Register a bitstream; the content hash *is* its identity."""
+        with Session(self._engine) as session:
+            row = _firmware_row(session, sha256=draft.sha256)
+            if row is None:
+                row = FirmwareImage(
+                    name=draft.name,
+                    path=draft.path,
+                    sha256=draft.sha256,
+                    md5=draft.md5,
+                    size_bytes=draft.size_bytes,
+                    interface_version=draft.interface_version,
+                    hw_sys=draft.hw_sys,
+                    yellow_blocks=draft.yellow_blocks,
+                    checksums=draft.checksums,
+                    design=draft.design,
+                    git=draft.git,
+                    register_doc_generated_at=_as_utc(draft.register_doc_generated_at),
+                )
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            return _firmware_info(session, row)
+
+    def get_firmware(
+        self, *, sha256: str | None = None, name: str | None = None
+    ) -> FirmwareImageInfo:
+        """Return a bitstream by content hash; by name, the newest revision."""
+        with Session(self._engine) as session:
+            row = _firmware_row(session, sha256=sha256, name=name)
+            if row is None:
+                raise UnknownArtifactError(f"unknown firmware: {sha256 or name!r}")
+            return _firmware_info(session, row)
+
+    def list_firmware(self) -> list[FirmwareImageInfo]:
+        """List the registered bitstreams, newest first."""
+        with Session(self._engine) as session:
+            rows = session.exec(
+                select(FirmwareImage).order_by(col(FirmwareImage.created_at).desc())
+            ).all()
+            return [_firmware_info(session, row) for row in rows]
+
+    def register_register_map(self, draft: RegisterMapDraft) -> RegisterMapInfo:
+        """Register (or refresh) the register documentation of a bitstream."""
+        with Session(self._engine) as session:
+            firmware = _firmware_row_or_raise(session, draft.firmware_sha256)
+            assert firmware.firmware_id is not None
+            row = _register_map_row(session, firmware)
+            if row is None:
+                row = RegisterMap(firmware_id=firmware.firmware_id, path=draft.path)
+                session.add(row)
+            row.path = draft.path
+            row.sha256 = draft.sha256
+            row.generator = draft.generator
+            row.generated_at = _as_utc(draft.generated_at)
+            row.register_count = draft.register_count
+            row.registers = draft.registers
+            row.constants = draft.constants
+            row.symbolic_values = draft.symbolic_values
+            row.python_script = draft.python_script
+            session.commit()
+            session.refresh(row)
+            return _register_map_info(row)
+
+    def get_register_map(self, *, firmware_sha256: str) -> RegisterMapInfo:
+        """Return the register map of a bitstream."""
+        with Session(self._engine) as session:
+            firmware = _firmware_row_or_raise(session, firmware_sha256)
+            row = _register_map_row(session, firmware)
+            if row is None:
+                raise UnknownArtifactError(f"no register map for {firmware_sha256!r}")
+            return _register_map_info(row)
+
+    def register_control_software(self, draft: ControlSoftwareDraft) -> ControlSoftwareInfo:
+        """Register a control script (identity: the ``(name, sha256)`` pair)."""
+        with Session(self._engine) as session:
+            row = _control_software_row(session, name=draft.name, sha256=draft.sha256)
+            if row is None:
+                row = ControlSoftware(
+                    name=draft.name,
+                    path=draft.path,
+                    sha256=draft.sha256,
+                    version=draft.version,
+                    python_version=draft.python_version,
+                    contract=draft.contract,
+                )
+                session.add(row)
+            else:
+                _fill_missing(
+                    row,
+                    version=draft.version,
+                    python_version=draft.python_version,
+                    contract=draft.contract,
+                )
+            session.commit()
+            session.refresh(row)
+            return _control_software_info(row)
+
+    def get_control_software(
+        self, *, sha256: str | None = None, name: str | None = None
+    ) -> ControlSoftwareInfo:
+        """Return a control script by hash; by name, the newest revision."""
+        with Session(self._engine) as session:
+            row = _control_software_row(session, sha256=sha256, name=name)
+            if row is None:
+                raise UnknownArtifactError(f"unknown control software: {sha256 or name!r}")
+            return _control_software_info(row)
+
+    def list_control_software(self) -> list[ControlSoftwareInfo]:
+        """List the registered control scripts, by name then revision."""
+        with Session(self._engine) as session:
+            rows = session.exec(
+                select(ControlSoftware).order_by(
+                    col(ControlSoftware.name), col(ControlSoftware.created_at)
+                )
+            ).all()
+            return [_control_software_info(row) for row in rows]
+
+    def register_config_profile(self, draft: ConfigProfileDraft) -> ConfigProfileInfo:
+        """Register (or refresh) a configuration profile, keyed by name."""
+        with Session(self._engine) as session:
+            row = _config_profile_row(session, name=draft.name)
+            if row is None:
+                row = ConfigProfile(
+                    name=draft.name,
+                    path=draft.path,
+                    sha256=draft.sha256,
+                    values=draft.values,
+                )
+                session.add(row)
+            else:
+                row.path = draft.path
+                row.sha256 = draft.sha256
+                row.values = draft.values
+            session.commit()
+            session.refresh(row)
+            return _config_profile_info(row)
+
+    def get_config_profile(
+        self, *, name: str | None = None, sha256: str | None = None
+    ) -> ConfigProfileInfo:
+        """Return a configuration profile by name or by content hash."""
+        with Session(self._engine) as session:
+            row = _config_profile_row(session, name=name, sha256=sha256)
+            if row is None:
+                raise UnknownArtifactError(f"unknown config profile: {name or sha256!r}")
+            return _config_profile_info(row)
+
+    def list_config_profiles(self) -> list[ConfigProfileInfo]:
+        """List the registered configuration profiles."""
+        with Session(self._engine) as session:
+            rows = session.exec(select(ConfigProfile).order_by(col(ConfigProfile.name))).all()
+            return [_config_profile_info(row) for row in rows]
+
+    def define_backend_mode(self, draft: BackendModeDraft) -> BackendModeInfo:
+        """Register (or redefine) a backend mode inside a facility."""
+        with Session(self._engine) as session:
+            firmware = _firmware_row_or_raise(session, draft.firmware_sha256)
+            register_map = _register_map_row(session, firmware)
+            if register_map is None:
+                raise UnknownArtifactError(f"no register map for {draft.firmware_sha256!r}")
+            software = _control_software_row_or_raise(session, draft.control_software_sha256)
+            row = session.exec(
+                select(BackendMode).where(
+                    col(BackendMode.facility_id) == draft.facility_id,
+                    col(BackendMode.name) == draft.name,
+                )
+            ).first()
+            if row is None:
+                row = BackendMode(facility_id=draft.facility_id, name=draft.name)
+                session.add(row)
+            # the mode is *exactly* these artefacts: the register map is taken
+            # from the firmware, so an incoherent triple cannot be recorded
+            assert firmware.firmware_id is not None
+            assert register_map.register_map_id is not None
+            assert software.software_id is not None
+            row.firmware_id = firmware.firmware_id
+            row.register_map_id = register_map.register_map_id
+            row.control_software_id = software.software_id
+            row.backend_model = draft.backend_model
+            row.defaults = draft.defaults
+            row.description = draft.description
+            session.flush()
+            assert row.mode_id is not None
+            for link in session.exec(
+                select(BackendModeProfile).where(col(BackendModeProfile.mode_id) == row.mode_id)
+            ).all():
+                session.delete(link)
+            for key in draft.profiles:
+                profile = _config_profile_row_or_raise(session, key)
+                assert profile.profile_id is not None
+                session.add(BackendModeProfile(mode_id=row.mode_id, profile_id=profile.profile_id))
+            session.commit()
+            session.refresh(row)
+            return _mode_info(session, row)
+
+    def get_backend_mode(self, *, name: str, facility_id: int | None = None) -> BackendModeInfo:
+        """Return the mode ``name``."""
+        with Session(self._engine) as session:
+            statement = select(BackendMode).where(col(BackendMode.name) == name)
+            if facility_id is not None:
+                statement = statement.where(col(BackendMode.facility_id) == facility_id)
+            row = session.exec(statement).first()
+            if row is None:
+                raise UnknownArtifactError(f"unknown backend mode {name!r}")
+            return _mode_info(session, row)
+
+    def list_backend_modes(self, *, facility_id: int | None = None) -> list[BackendModeInfo]:
+        """List the backend modes, optionally of one facility."""
+        with Session(self._engine) as session:
+            statement = select(BackendMode).order_by(col(BackendMode.name))
+            if facility_id is not None:
+                statement = statement.where(col(BackendMode.facility_id) == facility_id)
+            return [_mode_info(session, row) for row in session.exec(statement).all()]
+
     # ------------------------------------------------------ people and planning
 
     def ensure_project(
@@ -637,6 +1034,8 @@ class SqlCatalog:
                 )
             row.facility_id = draft.facility_id
             row.session_name = draft.session_name
+            row.backend_id = draft.backend_id
+            row.mode_id = draft.mode_id
             row.project_id = draft.project_id
             row.request_id = draft.request_id
             row.observer_id = draft.observer_id
@@ -1035,6 +1434,8 @@ def _run_info(row: SessionRun) -> RunInfo:
         utc_start=row.utc_start,
         utc_end=row.utc_end,
         calibration_mode=row.calibration_mode,
+        backend_id=row.backend_id,
+        mode_id=row.mode_id,
         project_id=row.project_id,
         observer_id=row.observer_id,
         sdhdf_path=row.sdhdf_path,

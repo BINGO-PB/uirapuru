@@ -2528,6 +2528,7 @@ version = "0.1.0"
 source = { editable = "../uirapuru_catalog" }
 dependencies = [
     { name = "alembic" },
+    { name = "pyyaml" },
     { name = "sqlmodel" },
     { name = "typer" },
 ]
@@ -2541,6 +2542,7 @@ db = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'db'", specifier = ">=3.1" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "typer", specifier = ">=0.12" },
 ]
@@ -2553,6 +2555,7 @@ dev = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "ruff", specifier = ">=0.6" },
+    { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]

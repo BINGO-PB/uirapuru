@@ -29,6 +29,9 @@ repos:
           - "sqlmodel>=0.0.22"
           - "alembic>=1.13"
           - "typer>=0.12"
+          - "pyyaml>=6.0"
+          - "types-pyyaml>=6.0"
+          - "psycopg[binary]>=3.1"
         args: ["--config-file=src/uirapuru_catalog/pyproject.toml"]
         files: ^src/uirapuru_catalog/src/
   - repo: https://github.com/pre-commit/pre-commit-hooks
