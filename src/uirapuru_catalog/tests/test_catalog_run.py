@@ -124,7 +124,9 @@ def test_open_run_and_passes(catalog: SqlCatalog, open_run: Callable[..., int]) 
 
 
 def test_close_registers_products_and_fills_the_cache(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run("first_light")
     path, digest = make_file("first_light.hdf", b"sdhdf-bytes")
@@ -186,7 +188,9 @@ def test_closed_run_is_delivered_data(
 
 
 def test_products_merge_by_run_kind_path(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run("first_light")
     sdhdf_path, sdhdf_digest = make_file("first_light.hdf", b"data")
@@ -219,7 +223,10 @@ def test_products_merge_by_run_kind_path(
 
     products = catalog.list_products(run_name="first_light")
 
-    assert {product.kind for product in products} == {ProductKind.SDHDF, ProductKind.BITSTREAM}
+    assert {product.kind for product in products} == {
+        ProductKind.SDHDF,
+        ProductKind.BITSTREAM,
+    }
     assert len(products) == 2
     # A location row was recorded for the hosted product.
     with catalog.engine.connect() as connection:
@@ -228,7 +235,9 @@ def test_products_merge_by_run_kind_path(
 
 
 def test_lineage_and_pipeline_run(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run("first_light")
     sdhdf_path, sdhdf_digest = make_file("first_light.hdf", b"raw")

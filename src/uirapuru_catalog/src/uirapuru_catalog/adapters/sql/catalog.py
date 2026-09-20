@@ -208,7 +208,10 @@ class SqlCatalog:
             row = session.exec(select(Account).where(col(Account.username) == username)).first()
             if row is None:
                 row = Account(
-                    person_id=person_id, username=username, role=str(role), os_user=os_user
+                    person_id=person_id,
+                    username=username,
+                    role=str(role),
+                    os_user=os_user,
                 )
                 session.add(row)
                 session.commit()
@@ -742,4 +745,4 @@ def _product_info(row: Product, run_name: str) -> ProductInfo:
     )
 
 
-__all__ = ["SqlCatalog", "RunAlreadyClosedError", "UnknownRunError"]
+__all__ = ["RunAlreadyClosedError", "SqlCatalog", "UnknownRunError"]

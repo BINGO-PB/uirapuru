@@ -83,7 +83,17 @@ def test_full_operator_flow(db_url: str, tmp_path: Path) -> None:
     )
     assert (
         runner.invoke(
-            app, ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url]
+            app,
+            [
+                "add",
+                "facility",
+                "--name",
+                "Uirapuru",
+                "--site-id",
+                "1",
+                "--db-url",
+                db_url,
+            ],
         ).exit_code
         == 0
     )
@@ -202,13 +212,24 @@ def test_verify_fails_when_a_product_disappears(db_url: str, tmp_path: Path) -> 
         ],
     )
     runner.invoke(
-        app, ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url]
+        app,
+        ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url],
     )
     runner.invoke(app, ["run", "open", "--name", "s1", "--facility-id", "1", "--db-url", db_url])
     product = tmp_path / "gone.hdf"
     product.write_bytes(b"data")
     runner.invoke(
-        app, ["run", "close", "--run", "s1", "--product", f"sdhdf:{product}", "--db-url", db_url]
+        app,
+        [
+            "run",
+            "close",
+            "--run",
+            "s1",
+            "--product",
+            f"sdhdf:{product}",
+            "--db-url",
+            db_url,
+        ],
     )
     product.unlink()
 
@@ -238,13 +259,24 @@ def test_closing_a_closed_run_is_refused(db_url: str, tmp_path: Path) -> None:
         ],
     )
     runner.invoke(
-        app, ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url]
+        app,
+        ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url],
     )
     runner.invoke(app, ["run", "open", "--name", "s1", "--facility-id", "1", "--db-url", db_url])
     product = tmp_path / "s1.hdf"
     product.write_bytes(b"data")
     runner.invoke(
-        app, ["run", "close", "--run", "s1", "--product", f"sdhdf:{product}", "--db-url", db_url]
+        app,
+        [
+            "run",
+            "close",
+            "--run",
+            "s1",
+            "--product",
+            f"sdhdf:{product}",
+            "--db-url",
+            db_url,
+        ],
     )
 
     result = runner.invoke(app, ["run", "close", "--run", "s1", "--db-url", db_url])

@@ -29,7 +29,7 @@ from alembic.config import Config
 from sqlalchemy import Engine, inspect
 from sqlmodel import SQLModel
 
-from uirapuru_catalog.adapters.sql import models  # noqa: F401  (registers the tables)
+from uirapuru_catalog.adapters.sql import models
 from uirapuru_catalog.adapters.sql.engine import create_catalog_engine
 from uirapuru_catalog.adapters.sql.views import OBCORE_VIEW, create_views
 
@@ -133,9 +133,7 @@ def _table_status(engine: Engine, expected: dict[str, set[str]]) -> tuple[TableS
                 statuses.append(TableStatus(name, present=False, count=None, missing_columns=()))
                 continue
             present = {column["name"] for column in inspector.get_columns(name)}
-            count = int(
-                connection.exec_driver_sql(f'SELECT COUNT(*) FROM "{name}"').scalar_one()  # noqa: S608
-            )
+            count = int(connection.exec_driver_sql(f'SELECT COUNT(*) FROM "{name}"').scalar_one())
             statuses.append(
                 TableStatus(
                     name=name,

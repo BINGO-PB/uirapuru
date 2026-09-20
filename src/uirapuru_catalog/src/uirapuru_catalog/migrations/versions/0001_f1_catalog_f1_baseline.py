@@ -189,13 +189,19 @@ def upgrade() -> None:
     with op.batch_alter_table("observation_request", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_observation_request_name"), ["name"], unique=True)
         batch_op.create_index(
-            batch_op.f("ix_observation_request_plan_sha256"), ["plan_sha256"], unique=False
+            batch_op.f("ix_observation_request_plan_sha256"),
+            ["plan_sha256"],
+            unique=False,
         )
         batch_op.create_index(
-            batch_op.f("ix_observation_request_project_id"), ["project_id"], unique=False
+            batch_op.f("ix_observation_request_project_id"),
+            ["project_id"],
+            unique=False,
         )
         batch_op.create_index(
-            batch_op.f("ix_observation_request_session_name"), ["session_name"], unique=False
+            batch_op.f("ix_observation_request_session_name"),
+            ["session_name"],
+            unique=False,
         )
 
     op.create_table(
@@ -382,7 +388,9 @@ def upgrade() -> None:
     )
     with op.batch_alter_table("product_lineage", schema=None) as batch_op:
         batch_op.create_index(
-            batch_op.f("ix_product_lineage_pipeline_run_id"), ["pipeline_run_id"], unique=False
+            batch_op.f("ix_product_lineage_pipeline_run_id"),
+            ["pipeline_run_id"],
+            unique=False,
         )
 
     op.create_table(
