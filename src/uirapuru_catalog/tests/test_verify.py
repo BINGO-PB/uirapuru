@@ -42,7 +42,9 @@ def _register(catalog: SqlCatalog, path: Path, digest: str, kind: ProductKind) -
 
 
 def test_verify_ok(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run()
     path, digest = make_file("first_light.hdf", b"content")
@@ -58,7 +60,9 @@ def test_verify_ok(
 
 
 def test_verify_reports_a_missing_file(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run()
     path, digest = make_file("gone.hdf", b"content")
@@ -73,7 +77,9 @@ def test_verify_reports_a_missing_file(
 
 
 def test_verify_reports_a_mismatch_and_never_rewrites_the_record(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run()
     path, digest = make_file("first_light.hdf", b"original")
@@ -90,10 +96,12 @@ def test_verify_reports_a_mismatch_and_never_rewrites_the_record(
 
 
 def test_verify_fills_a_missing_hash_only_with_rehash(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run()
-    path, _ = make_file("legacy.hdf", b"legacy-bytes")
+    path, _ = make_file("unhashed.hdf", b"unhashed-bytes")
     product_id = _register(catalog, path, "", ProductKind.SDHDF)
 
     without = verify_products(catalog)
@@ -108,11 +116,13 @@ def test_verify_fills_a_missing_hash_only_with_rehash(
     assert catalog.list_products(run_name="first_light")
     stored = [item for item in catalog.list_products() if item.id == product_id][0]
     assert stored.sha256 == with_rehash.checks[0].actual_sha256
-    assert stored.size_bytes == len(b"legacy-bytes")
+    assert stored.size_bytes == len(b"unhashed-bytes")
 
 
 def test_verify_flags_a_drifting_run_cache(
-    catalog: SqlCatalog, open_run: Callable[..., int], make_file: Callable[..., tuple[Path, str]]
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
 ) -> None:
     open_run()
     path, digest = make_file("first_light.hdf", b"content")

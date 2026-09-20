@@ -53,10 +53,7 @@ app.add_typer(db_app, name="db")
 app.add_typer(add_app, name="add")
 app.add_typer(run_app, name="run")
 
-_DB_URL_HELP = (
-    "Database URL. Falls back to UIRAPURU_CATALOG_DB_URL, then to the deprecated "
-    "BINGO_SDHDF_FILES_DB_URL, then to a local catalog.db."
-)
+_DB_URL_HELP = "Database URL. Falls back to UIRAPURU_CATALOG_DB_URL, then to a local catalog.db."
 
 
 def _resolve(db_url: str | None) -> str:
@@ -86,14 +83,18 @@ def _parse_dt(value: str | None) -> datetime | None:
 
 
 @db_app.command("init")
-def db_init(db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP)) -> None:
+def db_init(
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
     """Create the catalog tables and views (idempotent)."""
     tables = initialize_schema(_resolve(db_url))
     typer.echo(f"ok: {len(tables)} tables + the obscore view")
 
 
 @db_app.command("status")
-def db_status(db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP)) -> None:
+def db_status(
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
     """Report connectivity, tables, columns, views and row counts."""
     status = schema_status(_resolve(db_url))
     typer.echo(f"dialect : {status.dialect}   database: {status.database}")
@@ -115,7 +116,9 @@ def db_status(db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_H
 
 
 @db_app.command("upgrade")
-def db_upgrade(db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP)) -> None:
+def db_upgrade(
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
     """Apply the Alembic migrations up to head."""
     url = _resolve(db_url)
     upgrade_schema(url)
@@ -413,7 +416,7 @@ def list_runs(
     typer.echo(f"{'name':<32} {'status':<10} {'utc_start':<26} {'passes':<7} sdhdf")
     for run in runs:
         typer.echo(
-            f"{run.name:<32} {str(run.status):<10} {str(run.utc_start):<26} "
+            f"{run.name:<32} {run.status!s:<10} {run.utc_start!s:<26} "
             f"{run.n_passes if run.n_passes is not None else '-':<7} "
             f"{(run.sdhdf_sha256 or '-')[:12]}"
         )
@@ -434,7 +437,7 @@ def list_products(
     for product in products:
         size = f"{product.size_bytes} B" if product.size_bytes else "-"
         typer.echo(
-            f"{product.run_name or '-':<28} {str(product.kind):<9} {product.name:<30} "
+            f"{product.run_name or '-':<28} {product.kind!s:<9} {product.name:<30} "
             f"{product.sha256[:12]}  {size:<12} {product.path}"
         )
 
@@ -444,7 +447,8 @@ def verify(
     run_name: str | None = typer.Option(None, "--run", help="Limit to one run."),
     kind: str | None = typer.Option(None, help="Limit to one product kind."),
     rehash: bool = typer.Option(
-        False, help="Fill hashes that were never recorded (never overwrites a mismatch)."
+        False,
+        help="Fill hashes that were never recorded (never overwrites a mismatch).",
     ),
     no_cache_check: bool = typer.Option(False, help="Skip the run cache cross-check."),
     db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),

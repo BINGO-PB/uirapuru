@@ -47,6 +47,9 @@ catalog.db
 *.env
 
 # --- Editores / SO -----------------------------------------------------------
-.vscode/
+# `.vscode` is local, except the formatter pin: the repository style is ruff's
+# and every contributor should format with it.
+.vscode/*
+!.vscode/settings.json
 .idea/
 .DS_Store

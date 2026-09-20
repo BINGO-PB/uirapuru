@@ -1,0 +1,11 @@
+{
+  // The repository style is ruff's, resolved from the nearest pyproject.toml
+  // (line-length 100, isort with the project's `src` roots). Pinning the Python
+  // formatter here keeps an editor from reflowing every file with its own
+  // defaults (88 columns, different import grouping) and fighting the
+  // pre-commit hooks.
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff"
+  },
+  "ruff.organizeImports": true
+}

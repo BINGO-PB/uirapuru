@@ -524,23 +524,23 @@ resolvable element, `pol_states` from `POLARISATION_TYPE`, `calib_level`
 | SDHDF `configuration/controller_configuration` | `software_environment` (cache) |
 | SDHDF `beam_parameters.ALT/AZ` | `pointing` (cache, `source='file_cache'`, `anchor_sha256`) |
 | SDHDF file itself | `product(kind='sdhdf')` — canonical hash |
-| `observations.products` TEXT (today) | migrated to `product` rows (§10) |
 
 ### 10. Migration
 
-| Phase | Content | Why first |
-|---|---|---|
-| **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + ObsCore view | Replaces `products` TEXT, restores hashes, answers "which products came from which run" |
-| **F2** | `backend, host, firmware_image, register_map, control_software, config_profile, backend_mode, backend_mode_profile` + importer from the generated YAML | Binds FPG ↔ registers ↔ script; `catalog verify` detects drift |
-| **F3** | `runtime_snapshot, session_report, pointing, software_environment` + tz-aware + cache verification | What actually ran, not what was intended |
-| **F4** | calibration, lineage automation, manifest/DOI, netCDF lineage | Scientific provenance of derived products |
-| **F5** | Alembic baseline, `create_all` → `alembic upgrade head`, `db status` comparing **columns** | Today `create_all` never alters an existing table (the S10 `users.name` unique lives only in Python) |
+There is **no data to migrate**. The SQLModel catalog that lived in
+`bingo_sdhdf_files` was never deployed — it was an early sketch, its model is
+superseded by this ADR, and no observation was ever registered through it. The
+catalog therefore starts **empty**, and the reference examples (the observation
+plans, the 24 h snapshot, the metadata templates) are **recreated against this
+schema** instead of being imported. That removes an entire class of transitional
+machinery: no compatibility views, no back-fill script, no dual-model period.
 
-Data migration for an existing catalog: `observations.products` is parsed into
-`product` rows (`kind:path`, `sha256`/`size_bytes` NULL, `calib_level=0`), and
-`observations` becomes a compatibility **view** over `session_run` while the CLI
-and the GUI are ported. Hashes are filled later by `catalog verify --rehash`
-(idempotent, records what it could not verify instead of guessing).
+| Phase | Content | Why in this order |
+|---|---|---|
+| **F1** ✅ | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_location, product_lineage, pipeline_run, pipeline_run_io, release, release_product`, the ObsCore view, `catalog verify`, and the Alembic baseline that owns the schema | Answers "which products came from which run, and does the file still hash the same?"; Alembic and the column-level `db status` come with it, because retrofitting them later is what leaves a schema drifting |
+| **F2** | `backend, host, firmware_image, register_map, control_software, config_profile, backend_mode, backend_mode_profile` + the importer for the generated `.fpg` YAML | Binds FPG ↔ registers ↔ control script, so "which bitstream produced this run" is answerable by hash |
+| **F3** | `runtime_snapshot, session_report, pointing, software_environment` | What actually ran (resolved configuration, session report, pointing), not what was intended |
+| **F4** | `calibration`, automatic lineage, releases/DOI, netCDF lineage | Scientific provenance of derived products |
 
 ### 11. Consequences
 
@@ -579,6 +579,13 @@ Delivered as the standalone project `src/uirapuru_catalog/` (dist
 `uirapuru-catalog`, CLI `uirapuru-catalog`), with a suite of 27 tests green on
 SQLite and PostgreSQL, `ruff`/`mypy --strict` clean.
 
+**No legacy import** (decision of 2026-09-20): the previous catalog was never
+deployed, so the schema is created from scratch by the Alembic baseline, there
+is no compatibility view and no back-fill script, and the reference examples are
+recreated against this model. Consequently the deprecated
+`BINGO_SDHDF_FILES_DB_URL` fallback was **not** carried over: `--db-url`, then
+`UIRAPURU_CATALOG_DB_URL`, then a local `catalog.db`.
+
 Deviations from the DDL above, all deliberate:
 
 | Deviation | Why |
@@ -597,5 +604,7 @@ immutable, its location is not), `product_lineage` + `pipeline_run` +
 catalog GUI's `admins` configuration.
 
 Still open from §12: pointing sampling (F3), `runtime_snapshot` and
-`session_report` (F3), automatic lineage and DOI/manifest (F4), and the wiring
-of `uirapuru_record` to this catalog instead of `bingo_sdhdf_files`.
+`session_report` (F3), automatic lineage and DOI/manifest (F4), the wiring of
+`uirapuru_record` to this catalog instead of `bingo_sdhdf_files`, and the
+retirement of the superseded SQLModel catalog inside `bingo_sdhdf_files` (which
+is now dead weight: no data, no consumer once the recorder is wired).

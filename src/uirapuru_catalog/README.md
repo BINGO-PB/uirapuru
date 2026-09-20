@@ -39,9 +39,10 @@ uv run uirapuru-catalog db status        # connectivity, tables, columns, views
 uv run pytest
 ```
 
-Without a configured URL the CLI falls back to the legacy
-`BINGO_SDHDF_FILES_DB_URL` (deprecated) and, failing that, to a local
-`catalog.db` SQLite file — convenient for development, explicit for production.
+Without a configured URL the CLI uses a local `catalog.db` SQLite file —
+convenient for development, explicit for production. There is no fallback to a
+previous variable name: the catalog starts with an empty database, so nothing
+has to keep working across the move.
 
 ## Operator flow
 
@@ -70,15 +71,23 @@ uirapuru-catalog run show --run first_light
 ```
 
 `verify` never rewrites a hash that disagrees with the file: a changed file is
-*evidence*, and `--rehash` only fills hashes that were never recorded (legacy
-rows).
+*evidence*, and `--rehash` only fills hashes that were never recorded (a product
+registered when its file was not reachable).
 
 ## Implemented so far
 
 | Phase | Content | Status |
 |---|---|---|
-| **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + the `obscore` view + `catalog verify` | ✅ this delivery |
+| **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + the `obscore` view + `catalog verify` + the Alembic baseline | ✅ this delivery |
 | F2 | inventory & firmware (`backend, host, firmware_image, register_map, control_software, config_profile, backend_mode`) | ⬜ |
 | F3 | execution detail (`runtime_snapshot, session_report, pointing, software_environment`) | ⬜ |
 | F4 | scientific provenance (`calibration`, lineage automation, releases/DOI) | ⬜ |
-| F5 | Alembic baselines for the legacy catalog + data import | ⬜ |
+
+Migrations are already owned by Alembic (baseline `0001_f1`, which creates the
+tables *and* the `obscore` view); `db init` remains for tests and throw-away
+databases, and `db status` compares **columns**, not only table names, so schema
+drift is reported instead of hidden.
+
+There is **no data to import**: the catalog is new and starts empty. The old
+SQLModel model in `bingo_sdhdf_files` was never deployed, and the reference
+examples are recreated against this schema rather than migrated (ADR-0011 §13).

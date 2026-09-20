@@ -11,8 +11,9 @@ not conflated:
 - ``MISMATCH`` — the file changed since it was registered. This is *evidence*,
   never noise: the recorded hash is left untouched (rewriting it would erase the
   very drift the catalog exists to detect);
-- ``UNVERIFIED`` — a row without a hash (a legacy import). ``--rehash`` fills
-  those, and only those, from the file on disk.
+- ``UNVERIFIED`` — a product that was registered without a hash (the file was
+  not reachable at registration time). ``--rehash`` fills those, and only
+  those, from the file on disk.
 
 Two extra checks guard the *derived caches* of ``session_run``: the run's
 ``sdhdf_sha256`` must agree with the ``sdhdf`` product row, and the ``obscore``
@@ -115,8 +116,8 @@ def verify_products(
 ) -> VerifyReport:
     """Verify the recorded products of the catalog against the files on disk.
 
-    ``rehash`` fills in hashes that were never recorded (legacy rows); it never
-    overwrites a hash that disagrees with the file.
+    ``rehash`` fills in hashes that were never recorded; it never overwrites a
+    hash that disagrees with the file.
     """
     products = catalog.list_products(run_name=run_name, kind=only_kind)
     checks: list[HashCheck] = []
