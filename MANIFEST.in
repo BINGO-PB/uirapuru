@@ -1,0 +1,48 @@
+# =============================================================================
+#  MANIFEST.in — conteúdo da distribuição do toolchain de campo
+# -----------------------------------------------------------------------------
+#  Escopo: a metade NÃO-Python do repositório (make + scripts + redes +
+#  documentação) que acompanha uma intervenção de campo. Serve para gerar um
+#  tarball/sdist do toolchain (`make`, `scripts/`, `net/`, `pipelines/`,
+#  `docs/`), não para os pacotes Python.
+#
+#  ATENÇÃO: os dois projetos Python do repositório são empacotados com
+#  **hatchling**, que IGNORA este arquivo — o conteúdo dos wheels é definido em
+#  `[tool.hatch.build.targets.wheel]` nos respectivos `pyproject.toml`
+#  (`src/uirapuru_telescope/pyproject.toml`, `src/uirapuru_catalog/pyproject.toml`).
+#  Se um dia a raiz virar um pacote setuptools (um `pyproject.toml`/`setup.py`
+#  aqui), este arquivo passa a valer automaticamente.
+# =============================================================================
+
+include Makefile
+include README.md
+include LICENSE
+include CONTRIBUTING.md
+include AGENTS.md
+include mkdocs.yml
+
+# Automação de campo: um fragmento por preocupação (mk/*.mk) e o toolchain.
+recursive-include mk *.mk
+recursive-include scripts *.py *.sh
+recursive-include net *.conf *.sh *.py *.service
+recursive-include net/reservations.d *.conf
+
+# Um design de firmware no campo precisa do bitstream e da documentação de
+# registradores; o modelo Simulink (`slx/`) só serve para reconstruir o design
+# e não acompanha a distribuição.
+recursive-include pipelines/yaml *.yaml
+recursive-include pipelines/fpg *.fpg
+
+# Documentação (as páginas e os ADRs).
+recursive-include docs *.md *.yml
+recursive-include assets/docs *.jpg *.png
+
+# Excluídos explicitamente: o que não é toolchain (fontes de design, clones,
+# ambientes, saídas de execução e registros de observação).
+exclude pipelines/slx/*.slx
+prune data
+prune observations
+prune repositories
+prune venvs
+global-exclude *.py[cod]
+global-exclude .DS_Store
