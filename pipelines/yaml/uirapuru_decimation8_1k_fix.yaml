@@ -1,0 +1,510 @@
+# Documentação de registradores gerada a partir de uirapuru_decimation8_1k_fix.fpg
+# 
+# registers — interface de runtime:
+#   value_source: fpg           -> constante do firmware (io_dir = To Processor)
+#   value_source: python_script -> deve ser definido no script Python (io_dir = From Processor)
+# constants — parâmetros de projeto embutidos no bitstream (não são acessíveis em runtime; use --full):
+#   value_type: constant|resolved            -> valor literal do .fpg (constante)
+#   value_type: identifier|expression|opaque -> valor simbólico/texto do projeto
+# symbolic_values — todos os valores não literais encontrados no .fpg (use --full)
+# python_script — variáveis declaradas e registradores usados pelo script do design:
+#   registers_missing_in_fpg -> nomes usados no script que não existem no bitstream (erro de design)
+#   inconsistencies         -> escrita em registrador marcado como somente leitura no .fpg
+firmware:
+  name: uirapuru_decimation8_1k_fix
+  fpg_file: uirapuru_decimation8_1k_fix.fpg
+  interface_version: null
+  file:
+    path: "/share/lbarosi/UIRAPURU/pipelines/fpg/uirapuru_decimation8_1k_fix.fpg"
+    size_bytes: 3453940
+    md5: f6130deab6805e2c17085dde5626eb2d
+    sha256: 7548f6d75e1ffaeca5c20238e9b0b5733811bcf640c8715113da9a5a67f305c8
+  adc_variant: ddc
+  register_count: 22
+  registers_read_only: 7
+  registers_writable: 15
+  yellow_blocks:
+    "casper:bitsnap": 1
+    "casper:fft": 1
+    "casper:pfb_fir_generic": 1
+    "casper:snapshot": 1
+    "xps:bram": 13
+    "xps:forty_gbe": 1
+    "xps:skarab_adc4x3g_14": 1
+    "xps:sw_reg": 22
+    "xps:xsg": 1
+  design:
+    hw_sys: "SKARAB:xc7vx690t"
+    clk_src: adc_clk
+    clk_rate: 176
+    sample_period: 1
+    synthesis_tool: XST
+  checksums:
+    md5_header: eeed6eea67cf2506b69553e96829ed3d
+    md5_bitstream: 85030c0dcf9f659dede9dff27b773682
+    flash_write_checksum: 19289_1988
+  git:
+    "python2\\_not\\_found":
+      user: ''
+      remote: null
+      commit: null
+      commit_date: null
+      branch: null
+      dirty: false
+      changed_files: 0
+  generated_at: "2026-09-18 23:42:38"
+  generator: scripts/fpg_registers_doc.py
+registers:
+  acc_cnt:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5040
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: acc_cnt
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  acc_len:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5044
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: acc_len
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  adc0_bc_l_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5048
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: adc0_bc_l/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  adc0_bc_l_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f504c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: adc0_bc_l/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  adc_sum_sq0:
+    access: read
+    width: null
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5050
+    size_bytes: 4
+    bin_pt: null
+    arith_type: null
+    block: adc_sum_sq0
+    io_dir: To Processor
+    channels: null
+    value_source: fpg
+    must_define_in_python: false
+  adc_sum_sq1:
+    access: read
+    width: null
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5054
+    size_bytes: 4
+    bin_pt: null
+    arith_type: null
+    block: adc_sum_sq1
+    io_dir: To Processor
+    channels: null
+    value_source: fpg
+    must_define_in_python: false
+  adc_sum_sq2:
+    access: read
+    width: null
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5058
+    size_bytes: 4
+    bin_pt: null
+    arith_type: null
+    block: adc_sum_sq2
+    io_dir: To Processor
+    channels: null
+    value_source: fpg
+    must_define_in_python: false
+  adc_sum_sq3:
+    access: read
+    width: null
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f505c
+    size_bytes: 4
+    bin_pt: null
+    arith_type: null
+    block: adc_sum_sq3
+    io_dir: To Processor
+    channels: null
+    value_source: fpg
+    must_define_in_python: false
+  clr_bc:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5060
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: clr_bc
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  cnt_rst:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5064
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: cnt_rst
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  cnt_rst1:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5068
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: cnt_rst1
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  dest_ip:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f506c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: dest_ip
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  dest_port:
+    access: write
+    width: 16
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5070
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: dest_port
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  fft_shift:
+    access: write
+    width: 16
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5074
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: fft_shift
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  ovf:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5078
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: ovf
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  rst_cpoge:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f507c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rst_cpoge
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  shift:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5080
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: shift
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sw_pps:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5084
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sw_pps
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sync_gen_sync:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5088
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sync_gen/sync
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sync_gen_sync_period_sel:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f508c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sync_gen/sync_period_sel
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sync_gen_sync_period_var:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5090
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sync_gen/sync_period_var
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  utc_time:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x800f5094
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: utc_time
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+python_script:
+  path: "/share/lbarosi/UIRAPURU/pipelines/python/uirapuru_decimation8_1k.py"
+  variables:
+    LOG:
+      value: null
+      value_type: expression
+      must_define_in_python: true
+      symbols_needed:
+        - logging
+      line: 65
+    ADC_YELLOW_BLOCK_TAGS:
+      value: "('xps:skarab_adc4x3g_14', 'xps:skarab_adc4x3g_14_byp')"
+      value_type: constant
+      must_define_in_python: false
+      line: 99
+    NYQUIST_ZONES:
+      value: null
+      value_type: expression
+      must_define_in_python: true
+      symbols_needed:
+        - sd
+      line: 100
+    DATA_MODES:
+      value: null
+      value_type: expression
+      must_define_in_python: true
+      symbols_needed:
+        - sd
+      line: 101
+    GAIN_LIMITS_DB:
+      value: "(-6, 15)"
+      value_type: constant
+      must_define_in_python: false
+      line: 102
+    RESAMPLER_BANDWIDTHS_MHZ:
+      value: "(375.0, 320.0, 256.0)"
+      value_type: constant
+      must_define_in_python: false
+      line: 104
+    MAX_CHANNELS:
+      value: 4
+      value_type: constant
+      must_define_in_python: false
+      line: 105
+    CONFIG_SUFFIX:
+      value: ".config.yaml"
+      value_type: constant
+      must_define_in_python: false
+      line: 107
+    SCRIPT_NAME:
+      value: null
+      value_type: expression
+      must_define_in_python: true
+      symbols_needed:
+        - __file__
+        - os
+      line: 108
+    DEFAULT_CONFIG:
+      value: null
+      value_type: expression
+      must_define_in_python: true
+      symbols_needed:
+        - collections
+      line: 110
+  dynamic_register_access: 6
+  errors: []
+  analyzed_with: python3
+  registers_in_fpg:
+    utc_time:
+      access_in_fpg: write
+      read_calls: 0
+      write_calls: 1
+    sw_pps:
+      access_in_fpg: write
+      read_calls: 0
+      write_calls: 3
+  registers_missing_in_fpg: {}
+  registers_not_used_by_script:
+    - acc_cnt
+    - acc_len
+    - adc0_bc_l_ss_ctrl
+    - adc0_bc_l_ss_status
+    - adc_sum_sq0
+    - adc_sum_sq1
+    - adc_sum_sq2
+    - adc_sum_sq3
+    - clr_bc
+    - cnt_rst
+    - cnt_rst1
+    - dest_ip
+    - dest_port
+    - fft_shift
+    - ovf
+    - rst_cpoge
+    - shift
+    - sync_gen_sync
+    - sync_gen_sync_period_sel
+    - sync_gen_sync_period_var
+  inconsistencies: []
+  variables_defined_in_script:
+    - LOG
+    - NYQUIST_ZONES
+    - DATA_MODES
+    - SCRIPT_NAME
+    - DEFAULT_CONFIG

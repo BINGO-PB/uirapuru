@@ -1,0 +1,107 @@
+# Unified observation configuration: the SINGLE SOURCE OF TRUTH of a session.
+# Parsed by uirapuru_control.domain.plan.load_observation_plan.
+#
+# This file carries what the *run* decides (session, acquisition, observation
+# series, SDHDF metadata) and the runtime of the control plane. The hardware
+# (board IPs, FPG path, register values, ADC setup, capture blocks) lives in
+# the device profile YAML on the acquisition machine -- referenced by
+# [acquisition].device_profile and deliberately never duplicated here.
+
+version = "1.0"
+
+# --- session (one SDHDF file for all observations) ---------------------------
+[session]
+name = "uirapuru_first_light"
+output_dir = "products"
+
+# --- acquisition ------------------------------------------------------------
+# What *this run* decides. The hardware itself (board IPs, FPG path, register
+# values, ADC setup, capture blocks) lives in the device profile YAML on the
+# acquisition machine: `device_profile` names it and this file never repeats
+# it. The two SPEAD slots the profile ships as `null` are filled from here.
+[acquisition]
+device_profile = "uirapuru_decimation8_1k"  # <device_profile>.config.yaml
+device = "skarab_01"                        # logical name (metadata/logs)
+source = "bram"            # "bram": the board pushes frames; "spead": INAF SPEAD stream
+stream_transport = "udp"    # receiver -> recorder: udp | unix
+spead_host = "127.0.0.1"    # dest_ip: the machine running uirapuru-acquire
+spead_port = 9999           # dest_port: the UDP port the receiver binds
+upload_fpg = true           # false drives the design already loaded on the board
+
+# --- control plane ----------------------------------------------------------
+# Runtime of uirapuru_control (logging/state, scheduler, launcher, monitor).
+# These sections used to live in a separate uirapuru_control.toml, removed in
+# favour of this single file.
+[control]
+verbose = false
+
+[scheduler]
+poll_interval_s = 0.5
+stop_timeout_s = 30.0
+max_restarts = 3
+restart_backoff_s = 5.0
+
+[launcher]
+kind = "local"              # "local": the SKARAB software runs here; "ssh": spawn it on `host`
+host = "192.168.10.1"       # set when kind = "ssh"
+user = "bingo"
+identity_file = ""
+remote_repo = ""
+controller_software = "/opt/uirapuru_acquire/skarab/uirapuru_skarab_control.py"
+# profile_dir = "/opt/uirapuru/yaml"   # where <device_profile>.config.yaml lives
+docker = true
+
+[metrics]
+host = "127.0.0.1"
+port = 9100
+
+[telemetry]
+kind = "unix"
+socket_path = "/tmp/uirapuru_control_telemetry.sock"
+
+# --- observations (series) ---------------------------------------------------
+[[observations]]
+id = "01"
+name = "uirapuru_first_light_01"
+mode = "sky"               # sky -> astronomy_data
+start_date = 2026-08-31T00:00:00Z
+duration_s = 3600.0
+description = "Drift scan over the HI band (first light)"
+
+[observations.mezzanine]
+decimation = 8
+integration = 1
+n_fft = 4096
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 980.0
+bandwidth_mhz = 0.1866
+
+[[observations.channels]]
+id = "02"
+centre_frequency_mhz = 1120.0
+bandwidth_mhz = 0.1866
+
+[[observations.channels]]
+id = "03"
+centre_frequency_mhz = 1260.0
+bandwidth_mhz = 0.1866
+
+[[observations]]
+id = "02"
+name = "uirapuru_cal_hot"
+mode = "hot"               # calibrator load -> calibrator_data, same SDHDF file
+start_date = 2026-08-31T01:00:00Z
+duration_s = 600.0
+description = "Hot-load calibration"
+
+[observations.mezzanine]
+decimation = 8
+integration = 1
+n_fft = 4096
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 1120.0
+bandwidth_mhz = 0.1866

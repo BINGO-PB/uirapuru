@@ -1,0 +1,63 @@
+{
+  "name": "uirapuru_first_light_01",
+  "utc_start": "2026-08-31T00:00:00Z",
+  "duration_s": 3600.0,
+  "nchannels": 1024,
+  "acc_len": 366210,
+  "mode": "spead",
+  "transport": "udp",
+  "flush_interval": 100,
+  "compression": "gzip",
+  "skarab": {
+    "fpg": "inpe_decimation8_1k_fix.fpg",
+    "registers": { "acc_len": 366210, "fft_shift": 1023, "shift": 0 }
+  },
+  "metadata": {
+    "project": {
+      "REAL_USER": "Luciano Barosi",
+      "PROJECT_NAME": "Uirapuru First Light",
+      "PROJECT_PI": "BINGO Collaboration"
+    },
+    "observation": {
+      "OBSERVER": "lbarosi",
+      "OBSERVATION_TYPE": "DRIFT-SCAN",
+      "INSTRUMENT": "UIRAPURU",
+      "RECEIVER": "UIRAPURU_REC_01",
+      "TELESCOPE": "UIRAPURU",
+      "PROJECT_ID": "BS-001",
+      "NUMBER_OF_BEAMS": 1
+    },
+    "instrument": {
+      "NAME": "bingo-backend-01",
+      "MODEL": "SKARAB",
+      "SN": "SKARAB-01",
+      "BITSTREAM_NAME": "INPE_DECIMATION8_1K_FIX.FPG",
+      "CONNECTION_TYPE": "40GbE",
+      "CORRELATOR_TYPE": "F",
+      "FFT_LENGTH": 4096,
+      "CHANNEL_BANDWIDTH": 0.1866,
+      "DUMP_TIME": 1.0
+    },
+    "receiver": {
+      "RECEIVER_NAME": "UIRAPURU_REC_01",
+      "NUMBER_OF_FEEDS": 1,
+      "NUMBER_OF_POLARISATIONS": 2,
+      "DIAGRAM_FILE": "bingo_receiver_v1.png"
+    },
+    "band": {
+      "LABEL": "band_0",
+      "CENTRE_FREQUENCY": 1120.0,
+      "LOW_FREQUENCY": 980.0,
+      "HIGH_FREQUENCY": 1260.0,
+      "NUMBER_OF_CHANNELS": 1024,
+      "NUMBER_OF_POLARISATIONS": 2,
+      "CHANNEL_WIDTH": 0.1866
+    },
+    "beam": {
+      "LABEL": "beam_0",
+      "NUMBER_OF_BANDS": 1,
+      "ALT": 0.0,
+      "AZ": 0.0
+    }
+  }
+}

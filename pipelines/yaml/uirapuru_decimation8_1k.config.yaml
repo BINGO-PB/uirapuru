@@ -1,0 +1,113 @@
+# =============================================================================
+#  uirapuru_decimation8_1k.config.yaml
+#  ---------------------------------------------------------------------------
+#  Configuração de execução do pipeline uirapuru_decimation8_1k
+#  (script: pipelines/python/uirapuru_decimation8_1k.py, Python 2.7 + casperfpga).
+#
+#  Precedência:  defaults do script  <  este arquivo  <  argumentos da CLI
+#  Qualquer chave pode ser omitida (o default do script é usado).
+#  Caminhos relativos são resolvidos a partir desta pasta (pipelines/yaml/).
+#
+#  Uso (três ações mutuamente exclusivas; --acquire é o padrão):
+#      ../python/uirapuru_decimation8_1k.py                       # --acquire
+#      ../python/uirapuru_decimation8_1k.py --payload req.json   # payload do SDHDF
+#      cat req.json | ../python/uirapuru_decimation8_1k.py --payload -
+#      ../python/uirapuru_decimation8_1k.py --stats               # ping (só leitura)
+#      ../python/uirapuru_decimation8_1k.py --stop                # encerra a operação
+#      ../python/uirapuru_decimation8_1k.py --print-config        # mostra a efetiva
+#      ../python/uirapuru_decimation8_1k.py --dry-run             # valida sem hardware
+#
+#  O script NÃO lê dados (sem BRAM, sem FFT/interleave, sem processamento local):
+#  ele configura a placa, aponta o destino UDP do stream SPEAD e sai. Quem recebe,
+#  grava e persiste é o cliente UDP da rotina de controle. O resultado sai em JSON
+#  no stdout (log humano no stderr) — é o contrato consumido pelo scheduler.
+#  --stop e --stats trabalham sobre o design já carregado e nunca reprogramam o
+#  FPGA: o memory map vem da própria placa quando ela o fornece (o SKARAB guarda
+#  o .fpg na flash) e, se não fornecer, de `fpg.file` — o campo design.memory_map
+#  do JSON diz qual foi usado.
+#
+#  A documentação dos registradores deste design (gerada do .fpg) fica em
+#  pipelines/yaml/uirapuru_decimation8_1k.yaml (make pipeline_doc).
+# =============================================================================
+
+# --- SKARAB -------------------------------------------------------------------
+skarab:
+  # Master primeiro; os demais são slaves (sincronizados pelo master).
+  ips:
+    - 192.168.10.254
+    # - 10.0.7.3
+  # Reserva atual da placa neste segmento (net/reservations.d/20-skarab.conf):
+  #   06:50:02:0f:04:00 -> 192.168.10.254
+  # (a rotina de controle normalmente sobrescreve este campo no payload)
+  timeout: 1.0        # timeout por requisição (s)
+  retries: 3          # tentativas por requisição
+
+# --- FPG ----------------------------------------------------------------------
+fpg:
+  file: ../fpg/uirapuru_decimation8_1k_fix.fpg
+  # true  = programar o FPGA com o arquivo acima (upload_to_ram_and_program)
+  # false = usar o design já carregado (apenas get_system_information)
+  upload: true
+
+# --- ADC4x3G ------------------------------------------------------------------
+# configure: false pula TODA a configuração do ADC (nenhum acesso I2C) e apenas
+# habilita a saída de dados do yellow block — útil para validar o caminho de
+# dados/UDP quando o mezanino não responde (o script avisa no log).
+adc:
+  configure: true              # false = não tocar no ADC (smoke test do UDP)
+  nyquist_zone: first          # first | second
+  data_mode: adc               # adc | ramp (ramp = padrão de teste)
+  channels_gain: [-6, -6, -6, -6]   # dB por canal [ch0, ch1, ch2, ch3], -6..15
+  ddc_centre_freq_hz: 1120000000    # frequência central dos DDCs (modo DDC)
+  decimation_rate: 8                # decimação do ADC
+  resampler: 0                      # 0=375 MHz, 1=320 MHz, 2=256 MHz
+  software_pps: false               # true = PPS gerado por software
+
+# --- SPEAD (destino do stream) ------------------------------------------------
+# O firmware é quem emite o stream SPEAD pela 40GbE; aqui só apontamos o destino
+# UDP — ou seja, a máquina onde roda o cliente UDP da rotina de controle.
+# Nomes conferidos no design (pipelines/yaml/uirapuru_decimation8_1k_fix.yaml).
+spead:
+  enabled: true
+  registers:
+    dest_ip: 10.10.20.1         # ex.: "192.168.10.1" (bingo-02, cliente UDP)
+    dest_port: 8512       # ex.: 8512
+# null = não escrever o registrador (o destino que já estiver no design é mantido)
+
+# --- Registradores de runtime -------------------------------------------------
+# Aplicados a todas as SKARABs; nomes ausentes no design são ignorados com aviso.
+registers:
+  acc_len: 366210         # nº de vetores acumulados entre dumps
+  fft_shift: 1023         # deslocamento do FFT (escala)
+  shift: 0
+
+# Registradores de pulso: escreve 1 e em seguida 0.
+pulse_registers:
+  - rst_cpoge
+  - cnt_rst
+  # o design também expõe cnt_rst1 (segundo contador de acumulação)
+  # - cnt_rst1
+
+# --- Fluxo --------------------------------------------------------------------
+# Não existe mais leitura de BRAM: o script configurou e apontou o stream, e o
+# acompanhamento é feito pelo cliente UDP. Aqui fica só a checagem barata de que
+# o design está acumulando (duas leituras do contador).
+stream:
+  verify: true                # confere o contador de acumulação ao final
+  acc_counter: acc_cnt        # registrador do contador de acumulação
+  settle_s: 0.3               # intervalo entre as duas leituras do contador
+
+# --- Parada (--stop) ----------------------------------------------------------
+# A parada mínima é desabilitar a saída de dados dos ADCs — suficiente para
+# interromper o fluxo no cliente UDP. Use as listas abaixo para completar a
+# parada com registradores e pulsos (ex.: zerar acc_len, pulsar cnt_rst).
+# Ficam vazias por padrão para que o --stop seja o menos invasivo possível.
+stop:
+  registers: {}
+    # acc_len: 0
+  pulse_registers: []
+    # - cnt_rst
+
+# --- Execução -----------------------------------------------------------------
+runtime:
+  log_level: INFO                # DEBUG | INFO | WARNING | ERROR

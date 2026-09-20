@@ -1,0 +1,17 @@
+[project]
+name = "uirapuru-orchestrator"
+version = "0.1.0"
+description = "Uirapuru acquisition orchestrator: coordinates uirapuru_acquire + uirapuru_record."
+# Children are launched as installed modules (`python -m`), decoupled from the
+# filesystem layout (see docs/plans/e2e_notebook.md §5.2).
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uirapuru_orchestrator"]
+
+[project.scripts]
+uirapuru-orchestrator = "uirapuru_orchestrator.uirapuru_orchestrator:main"

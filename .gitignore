@@ -1,0 +1,49 @@
+# =============================================================================
+#  UIRAPURU — artefatos gerados / ambientes locais (NÃO versionar)
+# =============================================================================
+
+# --- Repositórios externos clonados por `make repositories` -----------------
+# (casperfpga, mlib_devel, skarab_yb_docs): são clones independentes.
+repositories/
+
+# --- Ambientes Python (conda/py2.7, uv/venv) --------------------------------
+venvs/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# --- Testes / cobertura / tipagem -------------------------------------------
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Makefile / pipelines: saídas geradas -----------------------------------
+pipelines/*.log
+pipelines/**/*_sysgen_error.log
+*.jou
+
+# --- Sessões automatizadas (mk/session.mk -> data/sessao_<UTC>.json) --------
+data/sessao_*.json
+
+# --- Notebooks / saídas de sessão -------------------------------------------
+**/notebooks/_e2e_data/
+**/notebooks/_stream_data/
+*.hdf
+*.hdf5
+*.db
+*.log
+
+# --- Segredos / configuração local ------------------------------------------
+.env
+*.env
+
+# --- Editores / SO -----------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store

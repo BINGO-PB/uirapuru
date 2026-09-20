@@ -1,0 +1,18 @@
+[Unit]
+Description=NAT/roteamento da LAN de instrumentos UIRAPURU (192.168.10.0/24 -> enp5s0)
+Documentation=file:/share/lbarosi/UIRAPURU/docs/Rede_instrumentos_DHCP.md
+After=network-online.target NetworkManager.service docker.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/sbin/urapuru-nat.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/urapuru-nat.sh up
+ExecStop=/usr/local/sbin/urapuru-nat.sh down
+# `systemctl reload urapuru-nat` reaplica as regras (o script é idempotente) —
+# útil se outro serviço (docker, fail2ban, ufw) reescrever a tabela.
+ExecReload=/usr/local/sbin/urapuru-nat.sh up
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+flowchart LR
+    Antenna["Horn 01"] --> Polarimetro
+    Polarimetro --> HPol[H Pol]
+    Polarimetro --> VPol[V Pol]
+
+    HPol --> Hybrid[4 Port Hybrid]
+    VPol --> Hybrid
+    Hybrid -->|" HH - VV "| TERMINATOR["Closed"]
+    Hybrid -->|" HH + VV "| LNA_01[LNA<br>WBA0913AS]
+    LNA_01 --> LNA_02[LNA<br>WBA0913AS]
+    LNA_02 --> Filter["Phase 2 Filter<BR>980-1260 MHz"]
+    Filter --> SKARAB
+
+    %% --- Estilos ---
+    classDef rfPassivo fill:#ffa500,stroke:#cc8400,color:#000
+    classDef rfAtivo fill:#ff0000,stroke:#b30000,color:#fff
+    classDef fechado fill:#808080,stroke:#666,color:#fff
+    classDef skarab fill:#008000,stroke:#006000,color:#fff
+
+    class Antenna,Polarimetro,HPol,VPol,Hybrid,Filter rfPassivo
+    class LNA_01,LNA_02 rfAtivo
+    class TERMINATOR fechado
+    class SKARAB skarab

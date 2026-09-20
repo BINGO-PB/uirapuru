@@ -1,0 +1,98 @@
+{
+  "version": "1.0",
+  "description": "BINGO observation-metadata template. Fill the values below and pass this file to bingo_sdhdf.factory.init_observation (or application.observations) to create an SDHDF v4.0 file. Live controller facts (hostname, user, OS, kernel, CPU, Python, GCC, IP, MAC, library versions) are collected from the system at creation time and override the 'controller' entries marked [system].",
+  "project": {
+    "REAL_USER": "Luciano Barosi",
+    "PROJECT_NAME": "Uirapuru First Light",
+    "PROJECT_DESCRIPTION": "Testing receiver+backend+SDHDF integration with the Uirapuru telescope, with calibration and drift-scan observations.",
+    "PROJECT_PI": "BINGO Collaboration"
+  },
+  "observation": {
+    "OBSERVER": "lbarosi",
+    "OBSERVATION_TYPE": "DRIFT-SCAN",
+    "CALIBRATION_MODE": "HOT-COLD",
+    "INSTRUMENT": "UIRAPURU",
+    "RECEIVER": "UIRAPURU_REC_01",
+    "TELESCOPE": "UIRAPURU",
+    "PROJECT_ID": "BS-001",
+    "UTC_START": "2026-08-31T00:00:00Z",
+    "UTC_END": "None",
+    "NUMBER_OF_BEAMS": 1
+  },
+  "instrument": {
+    "NAME": "bingo-backend-01",
+    "MODEL": "SKARAB",
+    "SN": "SKARAB-01",
+    "BITSTREAM_NAME": "INPE_DECIMATION8_1K_FIX.FPG",
+    "BITSTREAM_HASH": "None",
+    "CONNECTION_TYPE": "40GbE",
+    "CORRELATOR_TYPE": "F",
+    "FFT_LENGTH": 4096,
+    "CHANNEL_BANDWIDTH": 0.1866,
+    "NUMBER_OF_SPECTRAL_CHANNELS": 1500,
+    "DUMP_TIME": 1.0
+  },
+  "receiver": {
+    "RECEIVER_NAME": "UIRAPURU_REC_01",
+    "RECEIVER_TEMPERATURE": 25.0,
+    "NOISE_DIODE_TEMPERATURE": 1207.0,
+    "NUMBER_OF_FEEDS": 1,
+    "NUMBER_OF_POLARISATIONS": 2,
+    "DIAGRAM_FILE": "bingo_receiver_v1.png",
+    "DIAGRAM_HASH": "None"
+  },
+  "telescope": {
+    "TELESCOPE_TYPE": "transit",
+    "APERTURE": 0.0,
+    "MOUNT_TYPE": "fixed",
+    "FOCAL_PLANE_FEEDS": 1
+  },
+  "band": {
+    "LABEL": "band_0",
+    "CENTRE_FREQUENCY": 1120.0,
+    "LOW_FREQUENCY": 980.0,
+    "HIGH_FREQUENCY": 1260.0,
+    "NUMBER_OF_CHANNELS": 1500,
+    "NUMBER_OF_POLARISATIONS": 2,
+    "POLARISATION_TYPE": "HH+VV",
+    "REQUESTED_INTEGRATION_TIME": 1.0,
+    "NUMBER_OF_INTEGRATIONS": 0,
+    "PARTIAL_NUMBER_OF_INTEGRATIONS": 0,
+    "NUMBER_OF_BINS": 1,
+    "CHANNEL_WIDTH": 0.1866
+  },
+  "beam": {
+    "LABEL": "beam_0",
+    "NUMBER_OF_BANDS": 1,
+    "SOURCE": "None",
+    "RIGHT_ASCENSION": "None",
+    "DECLINATION": "None",
+    "FEED_ID": "HORN_01",
+    "BEAM_FWHM": 0.0,
+    "ALT": 0.0,
+    "AZ": 0.0
+  },
+  "beams": [
+    { "LABEL": "beam_0", "FEED_ID": "0", "ALT": 0.0, "AZ": 0.0 },
+    { "LABEL": "beam_1", "FEED_ID": "1", "ALT": 0.0, "AZ": 0.0 }
+  ],
+  "controller": {
+    "ACQUISITION_SOFTWARE_NAME": "bingo_acquire",
+    "ACQUISITION_SOFTWARE_VERSION": "0.1.0",
+    "ACQUISITION_SOFTWARE_HASH": "None",
+    "IP": "10.0.0.7",
+    "MAC": "aa:bb:cc:dd:ee:ff",
+    "HOSTNAME": "[system]",
+    "USER": "[system]",
+    "OS": "[system]",
+    "KERNEL": "[system]",
+    "CPU": "[system]",
+    "PYTHON": "[system]",
+    "GCC": "[system]",
+    "HDF_VERSION": "[system]",
+    "NUMPY_VERSION": "[system]",
+    "ASTROPY_VERSION": "[system]"
+  },
+  "other_python_libraries": ["numpy", "h5py", "pydantic", "astropy"],
+  "other_c_libraries": ["hdf5"]
+}

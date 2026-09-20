@@ -1,0 +1,153 @@
+# Unified observation configuration: the SINGLE SOURCE OF TRUTH of a session.
+# Parsed by uirapuru_control.domain.plan.load_observation_plan.
+#
+# This file carries what the *run* decides (session, acquisition, observation
+# series, SDHDF metadata) and the runtime of the control plane. The hardware
+# (board IPs, FPG path, register values, ADC setup, capture blocks) lives in
+# the device profile YAML on the acquisition machine -- referenced by
+# [acquisition].device_profile and deliberately never duplicated here.
+#
+# One session == one SDHDF file (see [session]): the `sky` observation creates
+# it with astronomy_data, the `hot` observation appends calibrator_data to the
+# same file and flips CALIBRATION_MODE to ON.
+
+version = "1.0"
+
+# --- session ----------------------------------------------------------------
+[session]
+name = "uirapuru_first_light"
+output_dir = "notebooks/_e2e_data"
+
+# --- acquisition ------------------------------------------------------------
+[acquisition]
+device_profile = "uirapuru_decimation8_1k"  # <device_profile>.config.yaml
+source = "spead"            # "spead": the board emits SPEAD; "bram": poll registers
+stream_transport = "udp"    # receiver -> recorder: udp | unix
+spead_host = "127.0.0.1"    # dest_ip: the machine running uirapuru-acquire
+spead_port = 9999           # dest_port: the UDP port the receiver binds
+upload_fpg = true
+
+# --- control plane ----------------------------------------------------------
+[control]
+verbose = false
+
+[scheduler]
+poll_interval_s = 0.5
+stop_timeout_s = 30.0
+max_restarts = 3
+restart_backoff_s = 5.0
+
+[launcher]
+kind = "local"             # the E2E runs the whole chain on this machine
+host = "192.168.10.1"      # set when kind = "ssh"
+user = "bingo"
+controller_software = "/opt/uirapuru_acquire/skarab/uirapuru_skarab_control.py"
+# profile_dir = "/opt/uirapuru/yaml"   # where <device_profile>.config.yaml lives
+docker = true
+
+[metrics]
+host = "127.0.0.1"
+port = 9100
+
+[telemetry]
+kind = "unix"
+socket_path = "/tmp/uirapuru_control_telemetry.sock"
+
+# --- observations (series) ---------------------------------------------------
+[[observations]]
+id = "01"
+name = "uirapuru_first_light_sky"
+mode = "sky"                # sky -> astronomy_data
+start_date = 2026-08-31T00:00:00Z
+duration_s = 120.0
+description = "Drift scan over the HI band (first light)"
+
+[observations.mezzanine]
+decimation = 8
+integration = 1
+n_fft = 4096
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 980.0
+bandwidth_mhz = 0.1866
+
+[[observations.channels]]
+id = "02"
+centre_frequency_mhz = 1120.0
+bandwidth_mhz = 0.1866
+
+[[observations.channels]]
+id = "03"
+centre_frequency_mhz = 1260.0
+bandwidth_mhz = 0.1866
+
+[[observations]]
+id = "02"
+name = "uirapuru_first_light_hot"
+mode = "hot"                # hot/warm/cold -> calibrator_data
+start_date = 2026-08-31T00:02:00Z
+duration_s = 60.0
+description = "Hot-load calibration"
+
+[observations.mezzanine]
+decimation = 8
+integration = 1
+n_fft = 4096
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 1120.0
+bandwidth_mhz = 0.1866
+
+# --- SDHDF metadata carried by the plan --------------------------------------
+# These groups go straight into the SDHDF file (no external metadata JSON).
+# CALIBRATION_MODE is filled by uirapuru_control from each observation's `mode`.
+[metadata.project]
+REAL_USER = "Luciano Barosi"
+PROJECT_NAME = "Uirapuru First Light"
+PROJECT_PI = "BINGO Collaboration"
+
+[metadata.observation]
+OBSERVER = "lbarosi"
+OBSERVATION_TYPE = "DRIFT-SCAN"
+INSTRUMENT = "UIRAPURU"
+RECEIVER = "UIRAPURU_REC_01"
+TELESCOPE = "UIRAPURU"
+PROJECT_ID = "BS-001"
+NUMBER_OF_BEAMS = 1
+
+[metadata.instrument]
+NAME = "bingo-backend-01"
+MODEL = "SKARAB"
+SN = "SKARAB-01"
+BITSTREAM_NAME = "INPE_DECIMATION8_1K_FIX.FPG"
+CONNECTION_TYPE = "40GbE"
+CORRELATOR_TYPE = "F"
+FFT_LENGTH = 4096
+CHANNEL_BANDWIDTH = 0.1866
+DUMP_TIME = 1.0
+
+[metadata.receiver]
+RECEIVER_NAME = "UIRAPURU_REC_01"
+NUMBER_OF_FEEDS = 1
+NUMBER_OF_POLARISATIONS = 2
+DIAGRAM_FILE = "bingo_receiver_v1.png"
+
+[metadata.telescope]
+TELESCOPE_TYPE = "transit"
+
+[metadata.beam]
+LABEL = "beam_0"
+NUMBER_OF_BANDS = 1
+ALT = 0.0
+AZ = 0.0
+
+[metadata.band]
+LABEL = "band_0"
+CENTRE_FREQUENCY = 1120.0
+LOW_FREQUENCY = 980.0
+HIGH_FREQUENCY = 1260.0
+NUMBER_OF_CHANNELS = 1024
+NUMBER_OF_POLARISATIONS = 2
+CHANNEL_WIDTH = 0.1866

@@ -1,0 +1,33 @@
+[Unit]
+Description=DHCP da LAN de instrumentos UIRAPURU (dnsmasq dedicado, 192.168.10.0/24)
+Documentation=file:/share/lbarosi/UIRAPURU/docs/Rede_instrumentos_DHCP.md
+# A interface precisa JÁ estar configurada com 192.168.10.100/24 (perfil "LAN"
+# do NetworkManager). Como o adaptador USB pode demorar a aparecer no boot, o
+# serviço usa Restart=on-failure e se recupera sozinho.
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+ConditionPathExists=/etc/dnsmasq-urapuru-lan.conf
+
+[Service]
+Type=forking
+PIDFile=/run/dnsmasq-urapuru-lan/dnsmasq.pid
+
+# Diretórios de estado/execução, criados pelo systemd e cedidos ao usuário
+# `dnsmasq` (o dnsmasq roda sem privilégios e precisa escrever os leases).
+# O de estado fica 0755 de propósito: assim `make net_leases` lê os leases
+# sem precisar de root (o arquivo em si é criado como 0644).
+StateDirectory=dnsmasq-urapuru-lan
+StateDirectoryMode=0755
+RuntimeDirectory=dnsmasq-urapuru-lan
+RuntimeDirectoryMode=0750
+ExecStartPre=/bin/chown dnsmasq:nogroup /var/lib/dnsmasq-urapuru-lan /run/dnsmasq-urapuru-lan
+ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/dnsmasq-urapuru-lan.conf
+
+ExecStart=/usr/sbin/dnsmasq --conf-file=/etc/dnsmasq-urapuru-lan.conf
+
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

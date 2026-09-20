@@ -1,0 +1,49 @@
+# Quality gates for the Uirapuru telescope applications
+# (src/uirapuru_telescope). The Makefile/scripts of the CASPER environment are
+# intentionally out of scope: they are the field tooling, not application code.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix]
+        files: ^src/uirapuru_telescope/
+      - id: ruff-format
+        files: ^src/uirapuru_telescope/
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.11.2
+    hooks:
+      - id: mypy
+        additional_dependencies:
+          - "pydantic>=2.6"
+          - "numpy>=2.1"
+          - "typer>=0.12"
+        args: ["--config-file=src/uirapuru_telescope/pyproject.toml"]
+        files: >-
+          ^src/uirapuru_telescope/apps/uirapuru_control/src/|
+          ^src/uirapuru_telescope/apps/uirapuru_acquire/src/uirapuru_acquire/(receiver/|uirapuru_acquire\.py$)
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      # Generated / binary artifacts are never rewritten: FPG bitstreams,
+      # Simulink models, the register documentation YAML produced by
+      # `make pipeline_doc`, the session reports of `mk/session.mk`, the
+      # vendored assets and the notebook/database runtime outputs.
+      - id: trailing-whitespace
+        exclude: ^(pipelines/(fpg|slx|yaml)/|data/|assets/)|[.](fpg|slx|png|jpg|jpeg|pdf|docx|db|hdf|hdf5)$
+      - id: end-of-file-fixer
+        exclude: ^(pipelines/(fpg|slx|yaml)/|data/|assets/)|[.](fpg|slx|png|jpg|jpeg|pdf|docx|db|hdf|hdf5)$
+      - id: check-yaml
+      - id: check-added-large-files
+        # Bitstreams (.fpg) and Simulink models (.slx) legitimately exceed
+        # 2 MB and are part of the pipeline documentation.
+        args: ["--maxkb=51200"]
+      - id: detect-private-key
+  - repo: local
+    hooks:
+      - id: check-module-header
+        name: check-module-header
+        description: "Validate module docstring header (path + BINGO Collaboration markers), see AGENTS.md"
+        entry: python tools/check_module_header.py
+        language: system
+        files: ^src/uirapuru_telescope/.*\.py$

@@ -1,0 +1,52 @@
+# Short variant of observation.toml for iterating on the notebook without
+# waiting for the full 2 min + 1 min session. Same structure, tiny durations
+# and no [metadata] block (the recorder then synthesizes a minimal template).
+#
+#   uirapuru_control run --plan notebooks/observation_example/observation_quick.toml --simulate
+
+version = "1.0"
+
+[session]
+name = "uirapuru_quick"
+output_dir = "notebooks/_e2e_data"
+
+# --- acquisition ------------------------------------------------------------
+# The hardware lives in the device profile YAML on the acquisition machine;
+# this plan only names it and decides where the board must send the stream.
+[acquisition]
+device_profile = "uirapuru_decimation8_1k"
+source = "spead"            # "spead": the board emits SPEAD; "bram": poll registers
+stream_transport = "udp"
+spead_host = "127.0.0.1"    # dest_ip: the machine running uirapuru-acquire
+spead_port = 9999           # dest_port: the UDP port the receiver binds
+upload_fpg = true
+
+# --- control plane ----------------------------------------------------------
+[launcher]
+kind = "local"              # the notebook runs the whole chain on this machine
+host = "192.168.10.1"       # set when kind = "ssh"
+user = "bingo"
+
+[scheduler]
+poll_interval_s = 0.5
+
+[metrics]
+host = "127.0.0.1"
+port = 9100
+
+[telemetry]
+socket_path = "/tmp/uirapuru_control_telemetry.sock"
+
+[[observations]]
+id = "01"
+name = "uirapuru_quick_sky"
+mode = "sky"
+duration_s = 12.0
+description = "Quick sky pass"
+
+[[observations]]
+id = "02"
+name = "uirapuru_quick_hot"
+mode = "hot"
+duration_s = 6.0
+description = "Quick hot-load calibration"

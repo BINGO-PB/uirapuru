@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# NOTE: `bingo-sdhdf` / `bingo-sdhdf-files` are git dependencies of the private
+# BINGO-PB/BINGO_SDHDF repository. Before enabling this workflow, add a
+# read-only deploy key as the `SDHDF_DEPLOY_KEY` secret and uncomment the
+# "Configure SSH" step in the `lint` job (or switch both sources in
+# src/uirapuru_telescope/pyproject.toml to a public URL or a registry).
+
+jobs:
+  lint:
+    name: lint / type-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # - uses: webfactory/ssh-agent@v0.9.0
+      #   with:
+      #     ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
+
+      - name: Sync workspace
+        working-directory: src/uirapuru_telescope
+        run: uv sync --python 3.12
+
+      - name: Lint + format (ruff)
+        working-directory: src/uirapuru_telescope
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Module docstring headers
+        # Repo-relative check: tools/check_module_header.py resolves the
+        # repository root from its own location, so it must run from the root.
+        # `.venv` is excluded: it lives under the workspace and holds vendored
+        # code that does not follow this convention.
+        run: >
+          find src/uirapuru_telescope -name "*.py" -not -path "*/.venv/*" -print0
+          | xargs -0 python tools/check_module_header.py
+
+      - name: Type check (mypy)
+        working-directory: src/uirapuru_telescope
+        run: |
+          uv run mypy apps/uirapuru_control/src \
+            apps/uirapuru_acquire/src/uirapuru_acquire/receiver \
+            apps/uirapuru_acquire/src/uirapuru_acquire/uirapuru_acquire.py
+
+  test:
+    name: test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync workspace
+        working-directory: src/uirapuru_telescope
+        run: uv sync --python ${{ matrix.python-version }}
+
+      - name: Test (acquire / control / record / orchestrator)
+        working-directory: src/uirapuru_telescope
+        run: uv run pytest
+
+  postgres:
+    # The acquisition E2E (control → orchestrator → record) registers the
+    # session in a real PostgreSQL catalog; the default run only uses SQLite.
+    name: postgres (acquisition E2E)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: radio
+          POSTGRES_PASSWORD: radio
+          POSTGRES_DB: uirapuru_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U radio -d uirapuru_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync workspace
+        working-directory: src/uirapuru_telescope
+        run: uv sync --python 3.12
+
+      - name: Acquisition integration tests (PostgreSQL)
+        working-directory: src/uirapuru_telescope
+        env:
+          BINGO_TEST_POSTGRES_URL: postgresql+psycopg://radio:radio@localhost:5432/uirapuru_test
+        run: uv run pytest -m postgres -q
+
+  py27-subset:
+    # The SKARAB-side layer of uirapuru_acquire must stay in the Python 2.7 + 3
+    # common subset: the field runtime is a conda Python 2.7 environment built
+    # by the repository Makefile (`make skarab_py27_venv`).
+    name: py2.7 subset guard (uirapuru_acquire.skarab)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync workspace
+        working-directory: src/uirapuru_telescope
+        run: uv sync --python 3.12
+
+      - name: Guard
+        working-directory: src/uirapuru_telescope
+        run: uv run pytest tests/acquire/test_py27_syntax.py -q

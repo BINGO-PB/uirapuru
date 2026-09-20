@@ -1,0 +1,946 @@
+# Documentação de registradores gerada a partir de test_skarab_adc_x2_sysclk.fpg
+# 
+# registers — interface de runtime:
+#   value_source: fpg           -> constante do firmware (io_dir = To Processor)
+#   value_source: python_script -> deve ser definido no script Python (io_dir = From Processor)
+# constants — parâmetros de projeto embutidos no bitstream (não são acessíveis em runtime; use --full):
+#   value_type: constant|resolved            -> valor literal do .fpg (constante)
+#   value_type: identifier|expression|opaque -> valor simbólico/texto do projeto
+# symbolic_values — todos os valores não literais encontrados no .fpg (use --full)
+# python_script — variáveis declaradas e registradores usados pelo script do design:
+#   registers_missing_in_fpg -> nomes usados no script que não existem no bitstream (erro de design)
+#   inconsistencies         -> escrita em registrador marcado como somente leitura no .fpg
+firmware:
+  name: test_skarab_adc_x2_sysclk
+  fpg_file: test_skarab_adc_x2_sysclk.fpg
+  interface_version: null
+  file:
+    path: "/share/lbarosi/UIRAPURU/repositories/mlib_devel/jasper_library/test_models/scripts/skarab_adc_reconfig/test_skarab_adc_x2_sysclk.fpg"
+    size_bytes: 2063173
+    md5: 8eaa26a2d3b36dd5af6d565068876f65
+    sha256: 627da14d6defd4c5036a6b3b6a568d0e8b03c2a78be6f756dc517a439b3653be
+  adc_variant: ddc
+  register_count: 46
+  registers_read_only: 25
+  registers_writable: 21
+  yellow_blocks:
+    "casper:bitsnap": 10
+    "casper:snapshot": 10
+    "xps:bram": 10
+    "xps:forty_gbe": 1
+    "xps:skarab_adc4x3g_14": 2
+    "xps:sw_reg": 46
+    "xps:xsg": 1
+  design:
+    hw_sys: "SKARAB:xc7vx690t"
+    clk_src: sys_clk
+    clk_rate: 188
+    sample_period: 1
+    synthesis_tool: XST
+  checksums:
+    md5_header: 06a7bf770b6284196b32905b65ded624
+    md5_bitstream: 3c2b901669c97d1df0135a2c7fb3eb28
+    flash_write_checksum: 34009_1988
+  git:
+    test_skarab_adc_x2.slx:
+      user: "clifford@hwdev-xbs2"
+      remote: "https://github.com/Peralex/mlib_devel.git"
+      commit: "File not in Git. Compiled: Tue, 18 May 2021 10:20:23 +0200"
+      commit_date: null
+      branch: On branch master
+      dirty: false
+      changed_files: 0
+    mlib_devel:
+      user: "clifford@hwdev-xbs2"
+      remote: "https://github.com/Peralex/mlib_devel.git"
+      commit: af0acf1841c2f904e31a0de624d85c4580a51a5d
+      commit_date: "Wed, 24 Mar 2021 15:49:41 +0200"
+      branch: On branch master
+      dirty: true
+      changed_files: 70
+  generated_at: "2026-09-18 15:18:20"
+  generator: scripts/fpg_registers_doc.py
+registers:
+  clk_mhz:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c080
+    size_bytes: 4
+    bin_pt: 8
+    arith_type: unsigned
+    block: clk_mhz
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  clr_bc:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c084
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: clr_bc
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  decimation:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c088
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: decimation
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  dest_ip:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c08c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: dest_ip
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  dest_port:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c090
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: dest_port
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  gbe_linkup:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c094
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: gbe_linkup
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  gbe_rx:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c098
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: gbe_rx
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  gbe_tx:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c09c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: gbe_tx
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  gbe_tx_cnt:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0a0
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: gbe_tx_cnt
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  gbe_tx_full:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0a4
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: gbe_tx_full
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  gbe_tx_over:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0a8
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: gbe_tx_over
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  pkt_sim_enable:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0ac
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: pkt_sim/enable
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  pkt_sim_payload_len:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0b0
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: pkt_sim/payload_len
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  pkt_sim_period:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0b4
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: pkt_sim/period
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  rst:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0b8
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rst
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  rx_bad_frame:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0bc
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rx_bad_frame
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  rx_data:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0c0
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rx_data
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  rx_dest_ip:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0c4
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rx_dest_ip
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  rx_dest_port:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0c8
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rx_dest_port
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  rx_end_of_frame:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0cc
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rx_end_of_frame
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  rx_valid:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0d0
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: rx_valid
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa0_adc0_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0d4
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc0_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa0_adc0_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0d8
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc0_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa0_adc1_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0dc
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc1_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa0_adc1_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0e0
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc1_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa0_adc2_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0e4
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc2_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa0_adc2_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0e8
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc2_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa0_adc3_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0ec
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc3_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa0_adc3_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0f0
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa0_adc3_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa1_adc0_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0f4
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc0_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa1_adc0_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0f8
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc0_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa1_adc1_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c0fc
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc1_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa1_adc1_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c100
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc1_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa1_adc2_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c104
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc2_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa1_adc2_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c108
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc2_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  sa1_adc3_bc_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c10c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc3_bc/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  sa1_adc3_bc_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c110
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: sa1_adc3_bc/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  tx_afull1:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c114
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: tx_afull1
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  tx_control:
+    access: write
+    width: null
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c118
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: null
+    block: tx_control
+    io_dir: From Processor
+    channels:
+      - "[gbe_rst\\_dbg_rst\\_pkt_rst\\_tx_en\\_pkt_len\\_snap_arm]"
+    value_source: python_script
+    must_define_in_python: true
+  tx_ip:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c11c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: tx_ip
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  tx_overflow1:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c120
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: tx_overflow1
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  tx_port:
+    access: write
+    width: 16
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c124
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: tx_port
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  txsnap0_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c128
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: txsnap0/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  txsnap0_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c12c
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: txsnap0/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+  txsnap1_ss_ctrl:
+    access: write
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c130
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: txsnap1/ss/ctrl
+    io_dir: From Processor
+    channels:
+      - reg
+    value_source: python_script
+    must_define_in_python: true
+  txsnap1_ss_status:
+    access: read
+    width: 32
+    default: 0
+    minimum: null
+    description: null
+    address: 0x8013c134
+    size_bytes: 4
+    bin_pt: 0
+    arith_type: unsigned
+    block: txsnap1/ss/status
+    io_dir: To Processor
+    channels:
+      - reg
+    value_source: fpg
+    must_define_in_python: false
+python_script:
+  path: "/share/lbarosi/UIRAPURU/pipelines/python/inpe_decimation8_1k.py"
+  variables:
+    last_acc_n:
+      must_define_in_python: false
+      line: 65
+      value_type: constant
+      value: -1
+    ft:
+      must_define_in_python: false
+      line: 72
+      value_type: constant
+      value: "%Y-%m-%dT%H_%M_%S"
+    adc_atn:
+      must_define_in_python: false
+      line: 67
+      value_type: constant
+      value: 15
+    numrows:
+      must_define_in_python: false
+      line: 77
+      value_type: constant
+      value: 1
+    endoffile:
+      must_define_in_python: true
+      line: 73
+      value_type: expression
+      value: null
+    initial_time:
+      must_define_in_python: true
+      line: 71
+      value_type: expression
+      value: null
+    bw:
+      must_define_in_python: true
+      line: 85
+      value_type: expression
+      value: null
+    actual_channels_ddc_centre_freq:
+      must_define_in_python: false
+      line: 63
+      value_type: constant
+      value: 0.0
+    fits:
+      must_define_in_python: true
+      line: 74
+      value_type: expression
+      value: null
+    data:
+      must_define_in_python: true
+      line: 78
+      value_type: expression
+      value: null
+    fpgaresampler:
+      must_define_in_python: false
+      line: 84
+      value_type: constant
+      value: 0
+  dynamic_register_access: 1
+  errors: []
+  analyzed_with: "python2 (subprocesso)"
+  registers_in_fpg: {}
+  registers_missing_in_fpg:
+    sw_pps:
+      write_calls: 3
+      read_calls: 0
+    acc_len:
+      write_calls: 1
+      read_calls: 0
+    shift:
+      write_calls: 1
+      read_calls: 0
+    rst_cpoge:
+      write_calls: 2
+      read_calls: 0
+    cnt_rst:
+      write_calls: 2
+      read_calls: 0
+    acc_cnt:
+      write_calls: 0
+      read_calls: 1
+    mem_left_0_1:
+      write_calls: 0
+      read_calls: 1
+    mem_left_0_0:
+      write_calls: 0
+      read_calls: 1
+    fft_shift:
+      write_calls: 1
+      read_calls: 0
+    utc_time:
+      write_calls: 1
+      read_calls: 0
+  registers_not_used_by_script:
+    - clk_mhz
+    - clr_bc
+    - decimation
+    - dest_ip
+    - dest_port
+    - gbe_linkup
+    - gbe_rx
+    - gbe_tx
+    - gbe_tx_cnt
+    - gbe_tx_full
+    - gbe_tx_over
+    - pkt_sim_enable
+    - pkt_sim_payload_len
+    - pkt_sim_period
+    - rst
+    - rx_bad_frame
+    - rx_data
+    - rx_dest_ip
+    - rx_dest_port
+    - rx_end_of_frame
+    - rx_valid
+    - sa0_adc0_bc_ss_ctrl
+    - sa0_adc0_bc_ss_status
+    - sa0_adc1_bc_ss_ctrl
+    - sa0_adc1_bc_ss_status
+    - sa0_adc2_bc_ss_ctrl
+    - sa0_adc2_bc_ss_status
+    - sa0_adc3_bc_ss_ctrl
+    - sa0_adc3_bc_ss_status
+    - sa1_adc0_bc_ss_ctrl
+    - sa1_adc0_bc_ss_status
+    - sa1_adc1_bc_ss_ctrl
+    - sa1_adc1_bc_ss_status
+    - sa1_adc2_bc_ss_ctrl
+    - sa1_adc2_bc_ss_status
+    - sa1_adc3_bc_ss_ctrl
+    - sa1_adc3_bc_ss_status
+    - tx_afull1
+    - tx_control
+    - tx_ip
+    - tx_overflow1
+    - tx_port
+    - txsnap0_ss_ctrl
+    - txsnap0_ss_status
+    - txsnap1_ss_ctrl
+    - txsnap1_ss_status
+  inconsistencies: []
+  variables_defined_in_script:
+    - endoffile
+    - initial_time
+    - bw
+    - fits
+    - data

@@ -1,0 +1,99 @@
+"""src/uirapuru_telescope/tests/control/unit/test_control_plan.py
+
+Unified observation plan: ``examples/observation.toml`` is the single source of
+truth (session, acquisition, control-plane runtime, observation series,
+metadata). The hardware is *not* in the plan -- it is named through
+``[acquisition] device_profile`` and resolved from the profile YAML at launch.
+
+# BINGO Collaboration
+# @BINGO-PB
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from uirapuru_control.domain.plan import (
+    build_observation_requests,
+    load_observation_plan,
+    parse_observation_plan,
+)
+
+
+def test_example_plan_loads(workspace_root: Path) -> None:
+    plan = load_observation_plan(workspace_root / "examples" / "observation.toml")
+
+    assert plan.version == "1.0"
+    assert plan.session.name == "uirapuru_first_light"
+
+    acquisition = plan.acquisition
+    assert acquisition.device_profile == "uirapuru_decimation8_1k"
+    assert acquisition.device == "skarab_01"
+    assert acquisition.source == "bram"
+    assert acquisition.spead_port == 9999
+    assert acquisition.upload_fpg is True
+
+    # the control-plane runtime is part of the same file
+    assert plan.launcher.kind == "local"
+    assert plan.launcher.host == "192.168.10.1"
+    assert plan.scheduler.poll_interval_s == 0.5
+
+    assert len(plan.observations) == 2
+    first = plan.observations[0]
+    assert first.name == "uirapuru_first_light_01"
+    assert first.duration_s == 3600.0
+    assert first.mezzanine.decimation == 8
+    assert first.mezzanine.n_fft == 4096
+    assert len(first.channels) == 3
+    assert first.channels[0].centre_frequency_mhz == 980.0
+
+
+def test_build_requests_from_plan(workspace_root: Path) -> None:
+    plan = load_observation_plan(workspace_root / "examples" / "observation.toml")
+    requests = build_observation_requests(plan)
+
+    assert len(requests) == 2
+    first = requests[0]
+    assert first.name == "uirapuru_first_light_01"
+    assert first.duration_s == 3600.0
+    assert first.mode == "bram"
+    assert first.spead_port == 9999
+    assert first.spead_host == "127.0.0.1"
+    assert first.upload_fpg is True
+    # the hardware is resolved from the profile at launch time, not here:
+    # the request carries only which profile to use
+    assert first.skarab.profile == "uirapuru_decimation8_1k"
+    assert first.skarab.fpg == ""
+    assert first.skarab.registers == {}
+    # context carried in metadata (the example plan has no [metadata] block)
+    assert first.metadata["acquisition"]["device"] == "skarab_01"
+    assert first.metadata["mezzanine"]["n_fft"] == 4096
+    assert len(first.metadata["channels"]) == 3
+
+
+def test_removed_sections_are_rejected_with_guidance() -> None:
+    with pytest.raises(ValueError, match="launcher"):
+        parse_observation_plan({"hosts": {"skarab_controller": {"ip": "10.0.0.1"}}})
+    with pytest.raises(ValueError, match="device profile"):
+        parse_observation_plan({"devices": {"skarab_01": {"bitstream": "x.fpg"}}})
+
+
+def test_parse_unknown_top_level_rejected() -> None:
+    with pytest.raises(ValueError):
+        parse_observation_plan({"bogus": 1})
+
+
+def test_parse_unknown_acquisition_field_rejected() -> None:
+    with pytest.raises(ValidationError):
+        parse_observation_plan({"acquisition": {"not_a_field": 1}})
+
+
+def test_parse_empty_plan() -> None:
+    plan = parse_observation_plan({})
+    assert plan.version == "1.0"
+    assert plan.acquisition.device_profile == "uirapuru_decimation8_1k"
+    assert plan.observations == ()
+    assert build_observation_requests(plan) == []

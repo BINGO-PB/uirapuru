@@ -1,0 +1,133 @@
+[project]
+name = "uirapuru-telescope"
+version = "0.1.0"
+description = "Uirapuru/BINGO telescope control & acquisition applications (control, acquire, record, orchestrator)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "uirapuru-acquire",
+    "uirapuru-control",
+    "uirapuru-orchestrator",
+    "uirapuru-record",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uirapuru_telescope"]
+
+# ---------------------------------------------------------------------------
+# Development / test dependencies (PEP 735). `uv sync` installs this group by
+# default, so `uv run pytest` and the notebooks work out of the box.
+# ---------------------------------------------------------------------------
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "pre-commit>=3.7",
+    # SPEAD transport (INAF / SPEAD-64-48) used by the acquire sender+receiver
+    "spead2>=4",
+    # device-profile YAML (acquire)
+    "pyyaml>=6",
+    # waterfall plots in the notebooks
+    "matplotlib>=3.8",
+    # run the E2E notebook (notebooks/01_E2E_BINGO_SDHDF.ipynb)
+    "ipykernel>=6.29",
+    # the acquisition E2E registers the session in the catalog (PostgreSQL)
+    "bingo-sdhdf-files[db]",
+]
+
+# ---------------------------------------------------------------------------
+# uv workspace: the meta-package groups the four applications under apps/.
+# ---------------------------------------------------------------------------
+[tool.uv.workspace]
+members = ["apps/*"]
+
+[tool.uv.sources]
+uirapuru-acquire = { workspace = true }
+uirapuru-control = { workspace = true }
+uirapuru-orchestrator = { workspace = true }
+uirapuru-record = { workspace = true }
+# The SDHDF engine and its catalog companion live in the standalone
+# BINGO-PB/BINGO_SDHDF repository and are consumed as git dependencies, so this
+# project is self-contained (no sibling checkout required):
+#   - the engine is the repository root project;
+#   - the catalog (`bingo-sdhdf-files`) is the `bingo_sdhdf_files/` subdirectory.
+# To develop against a local checkout instead, replace both entries with
+# `{ path = "/path/to/BINGO_SDHDF" }` (and, for the catalog,
+# `{ path = "/path/to/BINGO_SDHDF/bingo_sdhdf_files" }`), then `uv lock`.
+bingo-sdhdf = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git" }
+bingo-sdhdf-files = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git", subdirectory = "bingo_sdhdf_files" }
+
+# ---------------------------------------------------------------------------
+# Test suite (acquire / control / record / orchestrator)
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+markers = [
+    "postgres: requires a real PostgreSQL server (BINGO_TEST_POSTGRES_URL); skipped by default.",
+]
+
+# ---------------------------------------------------------------------------
+# Lint / format
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+src = [
+    "src",
+    "tests",
+    "apps/uirapuru_control/src",
+    "apps/uirapuru_acquire/src",
+    "apps/uirapuru_record/src",
+    "apps/uirapuru_orchestrator/src",
+]
+target-version = "py310"
+# The SKARAB-side layer of uirapuru_acquire is the frozen Python 2.7-compatible
+# hardware line (the field runtime uses a conda Python 2.7 environment): it
+# deliberately avoids f-strings/annotations that ruff's UP rules would demand.
+# The Python 3 receiver of the same app *is* linted. The four shared modules
+# below stay in the py2.7 common subset because skarab/ imports them.
+extend-exclude = [
+    "apps/uirapuru_acquire/src/uirapuru_acquire/skarab",
+    "apps/uirapuru_acquire/src/uirapuru_acquire/frame.py",
+    "apps/uirapuru_acquire/src/uirapuru_acquire/ports.py",
+    "apps/uirapuru_acquire/src/uirapuru_acquire/udp_stream_server.py",
+    "apps/uirapuru_acquire/src/uirapuru_acquire/unix_stream_server.py",
+    "notebooks",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "N", "G"]
+
+# typer's idiomatic ``Option(...)`` in argument defaults is a well-known
+# bugbear B008 false positive.
+[tool.ruff.lint.per-file-ignores]
+"apps/uirapuru_control/src/uirapuru_control/cli/main.py" = ["B008"]
+
+# ---------------------------------------------------------------------------
+# Type checking
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "apps/uirapuru_control/src:apps/uirapuru_acquire/src"
+exclude = ["^apps/uirapuru_acquire/src/uirapuru_acquire/skarab/"]
+
+# numpy's bundled stubs (>= 2.1) use PEP 695 ``type`` statements, which mypy
+# can only parse when targeting Python 3.12 — see python_version above.
+[[tool.mypy.overrides]]
+module = ["h5py.*", "netCDF4.*", "mpi4py.*", "hdf5plugin.*", "spead2.*"]
+ignore_missing_imports = true
+
+# The Python 3 receiver of uirapuru_acquire calls the modules shared with the
+# Python 2.7 SKARAB layer (``frame``/``ports``), which are intentionally
+# untyped — keep strict checks but allow those untyped calls.
+[[tool.mypy.overrides]]
+module = ["uirapuru_acquire.*", "uirapuru_acquire"]
+disallow_untyped_calls = false
+disallow_untyped_defs = false
