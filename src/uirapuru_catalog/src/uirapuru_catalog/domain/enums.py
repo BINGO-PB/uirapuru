@@ -123,3 +123,34 @@ class HashStatus(StrEnum):
     MISMATCH = "mismatch"
     UNVERIFIED = "unverified"
     UNKNOWN = "unknown"
+
+
+class HostRole(StrEnum):
+    """What a machine of the installation is for (ADR-0011 §3)."""
+
+    CONTROL = "control"
+    ACQUISITION = "acquisition"
+    STORAGE = "storage"
+    MONITOR = "monitor"
+
+
+class BackendModel(StrEnum):
+    """Family of the digitising backend.
+
+    ``OTHER`` is deliberate: the vocabulary is closed so the catalog stays
+    queryable, but a new board must not be able to block a recording.
+    """
+
+    SKARAB = "skarab"
+    USRP = "usrp"
+    CALLISTO = "callisto"
+    SDR = "sdr"
+    OTHER = "other"
+
+
+class MountType(StrEnum):
+    """How an antenna moves."""
+
+    FIXED = "fixed"
+    ALT_AZ = "alt-az"
+    EQUATORIAL = "equatorial"

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from uirapuru_catalog.adapters.sql.models import catalog_table_names
 from uirapuru_catalog.adapters.sql.schema import schema_status, upgrade_schema
 
 
@@ -21,8 +22,11 @@ def test_upgrade_creates_tables_and_the_view(tmp_path: Path) -> None:
     upgrade_schema(url)
     status = schema_status(url)
 
+    # the migrations must create exactly what the models declare: comparing with
+    # the models (and not with a number) is what keeps this test honest when the
+    # model grows — ``ready`` already checks the columns and the view.
     assert status.ready
-    assert len(status.tables) == 17
+    assert len(status.tables) == len(catalog_table_names())
     assert status.views == ("obscore",)
 
 

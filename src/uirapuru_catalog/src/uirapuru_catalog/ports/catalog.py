@@ -23,14 +23,21 @@ from datetime import datetime
 from typing import Protocol
 
 from uirapuru_catalog.domain.enums import (
+    BackendModel,
     CalibrationLevel,
+    HostRole,
+    MountType,
     ProductKind,
     Role,
     RunStatus,
 )
 from uirapuru_catalog.domain.models import (
     AccountInfo,
+    AntennaInfo,
+    BackendInfo,
     FacilityInfo,
+    FeedInfo,
+    HostInfo,
     IoDraft,
     LineageDraft,
     MembershipDraft,
@@ -44,6 +51,7 @@ from uirapuru_catalog.domain.models import (
     ProductDraft,
     ProductInfo,
     ProjectInfo,
+    ReceiverInfo,
     RequestInfo,
     RunDraft,
     RunInfo,
@@ -83,6 +91,102 @@ class CatalogPort(Protocol):
 
     def ensure_facility(self, *, site_id: int, name: str, kind: str = "telescope") -> FacilityInfo:
         """Return the facility ``name`` at ``site_id``, creating it if needed."""
+        ...
+
+    def ensure_antenna(
+        self,
+        *,
+        facility_id: int,
+        name: str,
+        mount_type: MountType | None = None,
+        aperture_m: float | None = None,
+        feed_count: int | None = None,
+        notes: str | None = None,
+    ) -> AntennaInfo:
+        """Return the antenna ``name`` of a facility, creating it if needed.
+
+        An existing row is only *completed*: fields that are still empty are
+        filled in, nothing already recorded is overwritten.
+        """
+        ...
+
+    def ensure_feed(
+        self,
+        *,
+        antenna_id: int,
+        label: str,
+        position_x_m: float | None = None,
+        position_y_m: float | None = None,
+    ) -> FeedInfo:
+        """Return the feed ``label`` of an antenna, creating it if needed."""
+        ...
+
+    def ensure_receiver(
+        self,
+        *,
+        facility_id: int,
+        name: str,
+        antenna_id: int | None = None,
+        band_label: str | None = None,
+        polarisation_type: str | None = None,
+        n_feeds: int | None = None,
+        n_polarisations: int | None = None,
+        tsys_k: float | None = None,
+        diagram_path: str | None = None,
+        diagram_sha256: str | None = None,
+    ) -> ReceiverInfo:
+        """Return the *current* receiver ``name``, creating it if needed.
+
+        Current means ``valid_to IS NULL``: a replacement receiver is a new row
+        with its own ``valid_from``, never an overwritten one.
+        """
+        ...
+
+    def ensure_backend(
+        self,
+        *,
+        facility_id: int,
+        name: str,
+        model: BackendModel | None = None,
+        serial: str | None = None,
+        hw_platform: str | None = None,
+        adc_variant: str | None = None,
+        connection_type: str | None = None,
+        notes: str | None = None,
+    ) -> BackendInfo:
+        """Return the backend ``name`` of a facility, creating it if needed."""
+        ...
+
+    def ensure_host(
+        self,
+        *,
+        facility_id: int,
+        hostname: str,
+        role: HostRole,
+        ip_1gbe: str | None = None,
+        ip_40gbe: str | None = None,
+        mac: str | None = None,
+        serial_device: str | None = None,
+        os: str | None = None,
+        notes: str | None = None,
+    ) -> HostInfo:
+        """Return the machine ``hostname``, creating it if needed."""
+        ...
+
+    def list_antennas(self, *, facility_id: int | None = None) -> list[AntennaInfo]:
+        """List the antennas, optionally restricted to one facility."""
+        ...
+
+    def list_receivers(self, *, facility_id: int | None = None) -> list[ReceiverInfo]:
+        """List the current receivers, optionally of one facility."""
+        ...
+
+    def list_backends(self, *, facility_id: int | None = None) -> list[BackendInfo]:
+        """List the backends, optionally of one facility."""
+        ...
+
+    def list_hosts(self, *, facility_id: int | None = None) -> list[HostInfo]:
+        """List the machines, optionally of one facility."""
         ...
 
     def ensure_project(

@@ -57,6 +57,79 @@ class FacilityInfo:
     site_id: int
 
 
+@dataclass(frozen=True)
+class AntennaInfo:
+    """An antenna (or horn) of a facility."""
+
+    id: int
+    facility_id: int
+    name: str
+    mount_type: str | None = None
+    aperture_m: float | None = None
+    feed_count: int | None = None
+    notes: str | None = None
+
+
+@dataclass(frozen=True)
+class FeedInfo:
+    """One feed of an antenna (``HORN_01``/``beam_0`` in the SDHDF metadata)."""
+
+    id: int
+    antenna_id: int
+    label: str
+    position_x_m: float | None = None
+    position_y_m: float | None = None
+    active: bool = True
+
+
+@dataclass(frozen=True)
+class ReceiverInfo:
+    """A receiver: the analogue chain between a feed and a backend."""
+
+    id: int
+    facility_id: int
+    name: str
+    antenna_id: int | None = None
+    band_label: str | None = None
+    polarisation_type: str | None = None
+    n_feeds: int | None = None
+    n_polarisations: int | None = None
+    tsys_k: float | None = None
+    diagram_path: str | None = None
+    diagram_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class BackendInfo:
+    """The digitising backend: the board that produces the data."""
+
+    id: int
+    facility_id: int
+    name: str
+    model: str | None = None
+    serial: str | None = None
+    hw_platform: str | None = None
+    adc_variant: str | None = None
+    connection_type: str | None = None
+    notes: str | None = None
+
+
+@dataclass(frozen=True)
+class HostInfo:
+    """A machine of the installation (control, acquisition, storage, monitor)."""
+
+    id: int
+    facility_id: int
+    hostname: str
+    role: str
+    ip_1gbe: str | None = None
+    ip_40gbe: str | None = None
+    mac: str | None = None
+    serial_device: str | None = None
+    os: str | None = None
+    notes: str | None = None
+
+
 # --------------------------------------------------------------------------- #
 # People and planning
 # --------------------------------------------------------------------------- #

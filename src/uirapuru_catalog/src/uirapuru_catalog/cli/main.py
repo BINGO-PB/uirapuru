@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import tomllib
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
+from typing import TypeVar
 
 import typer
 
@@ -30,8 +32,11 @@ from uirapuru_catalog.application.hashing import sha256_file
 from uirapuru_catalog.application.verify import verify_products
 from uirapuru_catalog.config import database_origin, resolve_db_url
 from uirapuru_catalog.domain.enums import (
+    BackendModel,
     CalibrationLevel,
     HashStatus,
+    HostRole,
+    MountType,
     PassKind,
     ProductKind,
     Role,
@@ -66,6 +71,21 @@ def _resolve(db_url: str | None) -> str:
 def _catalog(db_url: str | None) -> SqlCatalog:
     """Build the catalog adapter for the resolved URL."""
     return SqlCatalog(_resolve(db_url))
+
+
+_E = TypeVar("_E", bound=StrEnum)
+
+
+def _choice(enum_type: type[_E], value: str | None) -> _E | None:
+    """Parse an optional CLI choice into its enum, with a helpful error."""
+    if value is None:
+        return None
+    try:
+        return enum_type(value)
+    except ValueError:
+        options = ", ".join(member.value for member in enum_type)
+        message = f"unknown {enum_type.__name__} {value!r}; use one of: {options}"
+        raise typer.BadParameter(message) from None
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -206,6 +226,152 @@ def add_account(
         person_id=person_id, username=username, role=account_role, os_user=os_user
     )
     typer.echo(f"account_id={account.id}  {account.username}  role={account.role}")
+
+
+@add_app.command("antenna")
+def add_antenna(
+    facility_id: int = typer.Option(..., help="Facility the antenna belongs to."),
+    name: str = typer.Option(..., help="Antenna name, e.g. 'UIRAPURU-3.2'."),
+    mount_type: str | None = typer.Option(None, help="fixed | alt-az | equatorial."),
+    aperture_m: float | None = typer.Option(None, help="Aperture diameter in metres."),
+    feed_count: int | None = typer.Option(None, help="Number of feeds."),
+    notes: str | None = typer.Option(None),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Create (or complete) an antenna of a facility."""
+    mount = _choice(MountType, mount_type)
+    antenna = _catalog(db_url).ensure_antenna(
+        facility_id=facility_id,
+        name=name,
+        mount_type=mount,
+        aperture_m=aperture_m,
+        feed_count=feed_count,
+        notes=notes,
+    )
+    typer.echo(
+        f"antenna_id={antenna.id}  {antenna.name}  mount={antenna.mount_type or '-'}  "
+        f"aperture_m={antenna.aperture_m if antenna.aperture_m is not None else '-'}"
+    )
+
+
+@add_app.command("feed")
+def add_feed(
+    antenna_id: int = typer.Option(..., help="Antenna the feed belongs to."),
+    label: str = typer.Option(..., help="Feed label, e.g. 'HORN_01' or 'beam_0'."),
+    position_x_m: float | None = typer.Option(None, help="Feed position, x (m)."),
+    position_y_m: float | None = typer.Option(None, help="Feed position, y (m)."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Create (or complete) a feed of an antenna."""
+    feed = _catalog(db_url).ensure_feed(
+        antenna_id=antenna_id,
+        label=label,
+        position_x_m=position_x_m,
+        position_y_m=position_y_m,
+    )
+    typer.echo(f"feed_id={feed.id}  antenna_id={feed.antenna_id}  {feed.label}")
+
+
+@add_app.command("receiver")
+def add_receiver(
+    facility_id: int = typer.Option(..., help="Facility the receiver belongs to."),
+    name: str = typer.Option(..., help="Receiver name, e.g. 'UIRAPURU_REC_01'."),
+    antenna_id: int | None = typer.Option(None, help="Antenna it is mounted on."),
+    band_label: str | None = typer.Option(None, help="Band label, e.g. 'band_0'."),
+    polarisation_type: str | None = typer.Option(None, help="e.g. 'HH+VV'."),
+    n_feeds: int | None = typer.Option(None),
+    n_polarisations: int | None = typer.Option(None),
+    tsys_k: float | None = typer.Option(None, help="System temperature in kelvin."),
+    diagram_path: Path | None = typer.Option(None, help="Schematic (DIAGRAM_FILE)."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Create (or complete) the current version of a receiver."""
+    receiver = _catalog(db_url).ensure_receiver(
+        facility_id=facility_id,
+        name=name,
+        antenna_id=antenna_id,
+        band_label=band_label,
+        polarisation_type=polarisation_type,
+        n_feeds=n_feeds,
+        n_polarisations=n_polarisations,
+        tsys_k=tsys_k,
+        diagram_path=None if diagram_path is None else str(diagram_path),
+        diagram_sha256=(
+            None
+            if diagram_path is None or not diagram_path.is_file()
+            else sha256_file(diagram_path)
+        ),
+    )
+    typer.echo(
+        f"receiver_id={receiver.id}  {receiver.name}  band={receiver.band_label or '-'}  "
+        f"pols={receiver.n_polarisations if receiver.n_polarisations is not None else '-'}"
+    )
+
+
+@add_app.command("backend")
+def add_backend(
+    facility_id: int = typer.Option(..., help="Facility the backend belongs to."),
+    name: str = typer.Option(..., help="Backend name, e.g. 'skarab_01'."),
+    model: str | None = typer.Option(None, help="skarab | usrp | callisto | sdr | other."),
+    serial: str | None = typer.Option(None, help="Board serial, e.g. 'SKARAB-01'."),
+    hw_platform: str | None = typer.Option(None, help="e.g. 'SKARAB:xc7vx690t'."),
+    adc_variant: str | None = typer.Option(None, help="adc | ddc."),
+    connection_type: str | None = typer.Option(None, help="1GbE | 40GbE | serial | PCIe."),
+    notes: str | None = typer.Option(None),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Create (or complete) a backend board."""
+    board_model = _choice(BackendModel, model)
+    backend = _catalog(db_url).ensure_backend(
+        facility_id=facility_id,
+        name=name,
+        model=board_model,
+        serial=serial,
+        hw_platform=hw_platform,
+        adc_variant=adc_variant,
+        connection_type=connection_type,
+        notes=notes,
+    )
+    typer.echo(
+        f"backend_id={backend.id}  {backend.name}  model={backend.model or '-'}  "
+        f"serial={backend.serial or '-'}"
+    )
+
+
+@add_app.command("host")
+def add_host(
+    facility_id: int = typer.Option(..., help="Facility the machine belongs to."),
+    hostname: str = typer.Option(..., help="Machine name, e.g. 'bingo-01'."),
+    role: str = typer.Option(..., help="control | acquisition | storage | monitor."),
+    ip_1gbe: str | None = typer.Option(None),
+    ip_40gbe: str | None = typer.Option(None),
+    mac: str | None = typer.Option(None),
+    serial_device: str | None = typer.Option(None, help="/dev/tty... of the board console."),
+    os: str | None = typer.Option(None),
+    notes: str | None = typer.Option(None),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Create (or complete) a machine of the installation."""
+    host_role = _host_role(role)
+    host = _catalog(db_url).ensure_host(
+        facility_id=facility_id,
+        hostname=hostname,
+        role=host_role,
+        ip_1gbe=ip_1gbe,
+        ip_40gbe=ip_40gbe,
+        mac=mac,
+        serial_device=serial_device,
+        os=os,
+        notes=notes,
+    )
+    typer.echo(f"host_id={host.id}  {host.hostname}  role={host.role}  ip={host.ip_1gbe or '-'}")
+
+
+def _host_role(role: str) -> HostRole:
+    """Parse the required host role."""
+    parsed = _choice(HostRole, role)
+    assert parsed is not None
+    return parsed
 
 
 # --------------------------------------------------------------------------- #
@@ -439,6 +605,36 @@ def list_products(
         typer.echo(
             f"{product.run_name or '-':<28} {product.kind!s:<9} {product.name:<30} "
             f"{product.sha256[:12]}  {size:<12} {product.path}"
+        )
+
+
+@app.command("inventory")
+def show_inventory(
+    facility_id: int | None = typer.Option(None, help="Only this facility."),
+    db_url: str | None = typer.Option(None, "--db-url", help=_DB_URL_HELP),
+) -> None:
+    """Print the installed hardware: antennas, receivers, backends, hosts."""
+    catalog = _catalog(db_url)
+    for antenna in catalog.list_antennas(facility_id=facility_id):
+        aperture = f"{antenna.aperture_m} m" if antenna.aperture_m else "-"
+        typer.echo(
+            f"antenna   [{antenna.id}] {antenna.name:<24} mount={antenna.mount_type or '-':<12} "
+            f"aperture={aperture}"
+        )
+    for receiver in catalog.list_receivers(facility_id=facility_id):
+        typer.echo(
+            f"receiver  [{receiver.id}] {receiver.name:<24} band={receiver.band_label or '-':<8} "
+            f"pols={receiver.n_polarisations if receiver.n_polarisations is not None else '-'}"
+        )
+    for backend in catalog.list_backends(facility_id=facility_id):
+        typer.echo(
+            f"backend   [{backend.id}] {backend.name:<24} model={backend.model or '-':<8} "
+            f"serial={backend.serial or '-'}"
+        )
+    for host in catalog.list_hosts(facility_id=facility_id):
+        typer.echo(
+            f"host      [{host.id}] {host.hostname:<24} role={host.role:<12} "
+            f"ip={host.ip_1gbe or '-'}"
         )
 
 

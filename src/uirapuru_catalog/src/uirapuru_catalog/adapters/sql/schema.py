@@ -114,12 +114,29 @@ def initialize_schema(database_url: str) -> tuple[str, ...]:
     return models.catalog_table_names()
 
 
-def upgrade_schema(database_url: str) -> None:
-    """Apply the Alembic migrations up to ``head`` on ``database_url``."""
+def alembic_config(database_url: str) -> Config:
+    """Build the Alembic configuration for ``database_url``.
+
+    The project deliberately has no ``alembic.ini``: the configuration is built
+    here so ``catalog db upgrade`` works from an installed wheel and the
+    connection string is never duplicated in a file. It is also the handle for
+    the manual invocations (``command.upgrade``, ``command.revision
+    --autogenerate``, ``command.history``):
+
+        uv run python -c "from alembic import command; from
+        uirapuru_catalog.adapters.sql.schema import alembic_config;
+        command.revision(alembic_config('sqlite:///dev.db'), autogenerate=True,
+        message='next')"
+    """
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     config.set_main_option("sqlalchemy.url", database_url)
-    command.upgrade(config, "head")
+    return config
+
+
+def upgrade_schema(database_url: str) -> None:
+    """Apply the Alembic migrations up to ``head`` on ``database_url``."""
+    command.upgrade(alembic_config(database_url), "head")
 
 
 def _table_status(engine: Engine, expected: dict[str, set[str]]) -> tuple[TableStatus, ...]:

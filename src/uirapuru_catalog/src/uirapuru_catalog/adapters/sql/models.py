@@ -1,11 +1,11 @@
 """src/uirapuru_catalog/src/uirapuru_catalog/adapters/sql/models.py
 
-SQLModel tables of the **F1** slice of the telescope catalog (ADR-0011 §3–§7):
-inventory (`site`, `facility`), people and planning (`person`, `account`,
-`project`, `membership`, `observation_request`, `procedure`), execution
-(`session_run`, `run_pass`) and products/provenance (`product`,
-`product_location`, `product_lineage`, `pipeline_run`, `pipeline_run_io`,
-`release`, `release_product`).
+SQLModel tables of the telescope catalog (ADR-0011 §3–§7): inventory (`site`,
+`facility`, `antenna`, `feed`, `receiver`, `backend`, `host`), people and
+planning (`person`, `account`, `project`, `membership`, `observation_request`,
+`procedure`), execution (`session_run`, `run_pass`) and products/provenance
+(`product`, `product_location`, `product_lineage`, `pipeline_run`,
+`pipeline_run_io`, `release`, `release_product`).
 
 Design notes worth keeping in mind while reading:
 
@@ -33,10 +33,18 @@ Design notes worth keeping in mind while reading:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Column, DateTime, Float, SmallInteger
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Column,
+    DateTime,
+    Float,
+    SmallInteger,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -100,6 +108,112 @@ class Facility(SQLModel, table=True):
     description: str | None = None
     active: bool = True
     created_at: datetime = _created_at_field()
+
+
+class Antenna(SQLModel, table=True):
+    """A physical antenna (or horn) of a facility."""
+
+    __tablename__ = "antenna"
+
+    antenna_id: int | None = Field(default=None, primary_key=True)
+    facility_id: int = Field(foreign_key="facility.facility_id", ondelete="CASCADE", index=True)
+    name: str
+    mount_type: str | None = None
+    aperture_m: float | None = Field(default=None, sa_type=Float)
+    feed_count: int | None = None
+    commissioned_at: date | None = None
+    decommissioned_at: date | None = None
+    notes: str | None = None
+
+    __table_args__ = (UniqueConstraint("facility_id", "name", name="uq_antenna_facility_name"),)
+
+
+class Feed(SQLModel, table=True):
+    """One feed of an antenna (``HORN_01``/``beam_0`` in the SDHDF metadata)."""
+
+    __tablename__ = "feed"
+
+    feed_id: int | None = Field(default=None, primary_key=True)
+    antenna_id: int = Field(foreign_key="antenna.antenna_id", ondelete="CASCADE", index=True)
+    label: str
+    position_x_m: float | None = Field(default=None, sa_type=Float)
+    position_y_m: float | None = Field(default=None, sa_type=Float)
+    active: bool = True
+
+    __table_args__ = (UniqueConstraint("antenna_id", "label", name="uq_feed_antenna_label"),)
+
+
+class Receiver(SQLModel, table=True):
+    """A receiver: the analogue chain between a feed and the backend.
+
+    ``valid_from`` is what makes the row versionable (a receiver that is
+    repaired or replaced gets a new row instead of an overwritten history), and
+    it is never NULL so the unique constraint is actually enforceable — NULLs
+    are distinct in both SQLite and PostgreSQL, so a nullable column in a
+    unique key silently allows duplicates.
+    """
+
+    __tablename__ = "receiver"
+
+    receiver_id: int | None = Field(default=None, primary_key=True)
+    facility_id: int = Field(foreign_key="facility.facility_id", ondelete="CASCADE", index=True)
+    antenna_id: int | None = Field(
+        default=None, foreign_key="antenna.antenna_id", ondelete="SET NULL"
+    )
+    name: str = Field(index=True)
+    band_label: str | None = None
+    polarisation_type: str | None = None
+    n_feeds: int | None = None
+    n_polarisations: int | None = None
+    tsys_k: float | None = Field(default=None, sa_type=Float)
+    diagram_path: str | None = None
+    diagram_sha256: str | None = None
+    valid_from: datetime = _created_at_field()
+    valid_to: datetime | None = Field(default=None, sa_column=_timestamp())
+
+    __table_args__ = (
+        UniqueConstraint(
+            "facility_id",
+            "name",
+            "valid_from",
+            name="uq_receiver_facility_name_version",
+        ),
+    )
+
+
+class Backend(SQLModel, table=True):
+    """The digitising backend: the board that turns the analogue signal into data."""
+
+    __tablename__ = "backend"
+
+    backend_id: int | None = Field(default=None, primary_key=True)
+    facility_id: int = Field(foreign_key="facility.facility_id", ondelete="CASCADE", index=True)
+    name: str
+    model: str | None = None
+    serial: str | None = None
+    hw_platform: str | None = None
+    adc_variant: str | None = None
+    connection_type: str | None = None
+    notes: str | None = None
+
+    __table_args__ = (UniqueConstraint("facility_id", "name", name="uq_backend_facility_name"),)
+
+
+class Host(SQLModel, table=True):
+    """A machine of the installation (control, acquisition, storage, monitor)."""
+
+    __tablename__ = "host"
+
+    host_id: int | None = Field(default=None, primary_key=True)
+    facility_id: int = Field(foreign_key="facility.facility_id", ondelete="CASCADE", index=True)
+    hostname: str = Field(index=True, unique=True)
+    role: str
+    ip_1gbe: str | None = None
+    ip_40gbe: str | None = None
+    mac: str | None = None
+    serial_device: str | None = None
+    os: str | None = None
+    notes: str | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -428,6 +542,11 @@ def catalog_models() -> Sequence[type[SQLModel]]:
     return (
         Site,
         Facility,
+        Antenna,
+        Feed,
+        Receiver,
+        Backend,
+        Host,
         Person,
         Account,
         Project,

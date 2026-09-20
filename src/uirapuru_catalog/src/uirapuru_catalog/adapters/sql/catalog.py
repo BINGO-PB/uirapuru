@@ -31,7 +31,11 @@ from sqlmodel import Session, SQLModel, col, select
 from uirapuru_catalog.adapters.sql.engine import create_catalog_engine
 from uirapuru_catalog.adapters.sql.models import (
     Account,
+    Antenna,
+    Backend,
     Facility,
+    Feed,
+    Host,
     Membership,
     ObservationRequest,
     Person,
@@ -42,6 +46,7 @@ from uirapuru_catalog.adapters.sql.models import (
     ProductLineage,
     ProductLocation,
     Project,
+    Receiver,
     RunPass,
     SessionRun,
     Site,
@@ -49,7 +54,10 @@ from uirapuru_catalog.adapters.sql.models import (
 )
 from uirapuru_catalog.adapters.sql.views import create_views
 from uirapuru_catalog.domain.enums import (
+    BackendModel,
     CalibrationLevel,
+    HostRole,
+    MountType,
     PassKind,
     ProductKind,
     Role,
@@ -57,7 +65,11 @@ from uirapuru_catalog.domain.enums import (
 )
 from uirapuru_catalog.domain.models import (
     AccountInfo,
+    AntennaInfo,
+    BackendInfo,
     FacilityInfo,
+    FeedInfo,
+    HostInfo,
     IoDraft,
     LineageDraft,
     MembershipDraft,
@@ -71,6 +83,7 @@ from uirapuru_catalog.domain.models import (
     ProductDraft,
     ProductInfo,
     ProjectInfo,
+    ReceiverInfo,
     RequestInfo,
     RunDraft,
     RunInfo,
@@ -84,6 +97,95 @@ def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _fill_missing(row: object, **values: object) -> bool:
+    """Fill the *empty* attributes of ``row``; return True when it changed.
+
+    The inventory rule: a row is a record of a fact, so re-registering an
+    antenna/backend/host completes what is missing and never rewrites what is
+    already there. A correction is an explicit edit, not a side effect of a
+    second ``add``.
+    """
+    changed = False
+    for name, value in values.items():
+        if value is not None and getattr(row, name) is None:
+            setattr(row, name, value)
+            changed = True
+    return changed
+
+
+def _antenna_info(row: Antenna) -> AntennaInfo:
+    assert row.antenna_id is not None
+    return AntennaInfo(
+        id=row.antenna_id,
+        facility_id=row.facility_id,
+        name=row.name,
+        mount_type=row.mount_type,
+        aperture_m=row.aperture_m,
+        feed_count=row.feed_count,
+        notes=row.notes,
+    )
+
+
+def _feed_info(row: Feed) -> FeedInfo:
+    assert row.feed_id is not None
+    return FeedInfo(
+        id=row.feed_id,
+        antenna_id=row.antenna_id,
+        label=row.label,
+        position_x_m=row.position_x_m,
+        position_y_m=row.position_y_m,
+        active=row.active,
+    )
+
+
+def _receiver_info(row: Receiver) -> ReceiverInfo:
+    assert row.receiver_id is not None
+    return ReceiverInfo(
+        id=row.receiver_id,
+        facility_id=row.facility_id,
+        name=row.name,
+        antenna_id=row.antenna_id,
+        band_label=row.band_label,
+        polarisation_type=row.polarisation_type,
+        n_feeds=row.n_feeds,
+        n_polarisations=row.n_polarisations,
+        tsys_k=row.tsys_k,
+        diagram_path=row.diagram_path,
+        diagram_sha256=row.diagram_sha256,
+    )
+
+
+def _backend_info(row: Backend) -> BackendInfo:
+    assert row.backend_id is not None
+    return BackendInfo(
+        id=row.backend_id,
+        facility_id=row.facility_id,
+        name=row.name,
+        model=row.model,
+        serial=row.serial,
+        hw_platform=row.hw_platform,
+        adc_variant=row.adc_variant,
+        connection_type=row.connection_type,
+        notes=row.notes,
+    )
+
+
+def _host_info(row: Host) -> HostInfo:
+    assert row.host_id is not None
+    return HostInfo(
+        id=row.host_id,
+        facility_id=row.facility_id,
+        hostname=row.hostname,
+        role=row.role,
+        ip_1gbe=row.ip_1gbe,
+        ip_40gbe=row.ip_40gbe,
+        mac=row.mac,
+        serial_device=row.serial_device,
+        os=row.os,
+        notes=row.notes,
+    )
 
 
 class SqlCatalog:
@@ -151,6 +253,216 @@ class SqlCatalog:
             return FacilityInfo(
                 id=row.facility_id, name=row.name, kind=row.kind, site_id=row.site_id
             )
+
+    def ensure_antenna(
+        self,
+        *,
+        facility_id: int,
+        name: str,
+        mount_type: MountType | None = None,
+        aperture_m: float | None = None,
+        feed_count: int | None = None,
+        notes: str | None = None,
+    ) -> AntennaInfo:
+        """Return the antenna ``name`` of a facility, creating it if needed."""
+        values: dict[str, object] = {
+            "mount_type": None if mount_type is None else str(mount_type),
+            "aperture_m": aperture_m,
+            "feed_count": feed_count,
+            "notes": notes,
+        }
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(Antenna).where(
+                    col(Antenna.facility_id) == facility_id, col(Antenna.name) == name
+                )
+            ).first()
+            if row is None:
+                row = Antenna(facility_id=facility_id, name=name, **values)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            elif _fill_missing(row, **values):
+                session.commit()
+                session.refresh(row)
+            return _antenna_info(row)
+
+    def ensure_feed(
+        self,
+        *,
+        antenna_id: int,
+        label: str,
+        position_x_m: float | None = None,
+        position_y_m: float | None = None,
+    ) -> FeedInfo:
+        """Return the feed ``label`` of an antenna, creating it if needed."""
+        values: dict[str, object] = {
+            "position_x_m": position_x_m,
+            "position_y_m": position_y_m,
+        }
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(Feed).where(col(Feed.antenna_id) == antenna_id, col(Feed.label) == label)
+            ).first()
+            if row is None:
+                row = Feed(antenna_id=antenna_id, label=label, **values)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            elif _fill_missing(row, **values):
+                session.commit()
+                session.refresh(row)
+            return _feed_info(row)
+
+    def ensure_receiver(
+        self,
+        *,
+        facility_id: int,
+        name: str,
+        antenna_id: int | None = None,
+        band_label: str | None = None,
+        polarisation_type: str | None = None,
+        n_feeds: int | None = None,
+        n_polarisations: int | None = None,
+        tsys_k: float | None = None,
+        diagram_path: str | None = None,
+        diagram_sha256: str | None = None,
+    ) -> ReceiverInfo:
+        """Return the *current* receiver ``name``, creating it if needed."""
+        values: dict[str, object] = {
+            "antenna_id": antenna_id,
+            "band_label": band_label,
+            "polarisation_type": polarisation_type,
+            "n_feeds": n_feeds,
+            "n_polarisations": n_polarisations,
+            "tsys_k": tsys_k,
+            "diagram_path": diagram_path,
+            "diagram_sha256": diagram_sha256,
+        }
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(Receiver).where(
+                    col(Receiver.facility_id) == facility_id,
+                    col(Receiver.name) == name,
+                    col(Receiver.valid_to).is_(None),
+                )
+            ).first()
+            if row is None:
+                row = Receiver(facility_id=facility_id, name=name, **values)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            elif _fill_missing(row, **values):
+                session.commit()
+                session.refresh(row)
+            return _receiver_info(row)
+
+    def ensure_backend(
+        self,
+        *,
+        facility_id: int,
+        name: str,
+        model: BackendModel | None = None,
+        serial: str | None = None,
+        hw_platform: str | None = None,
+        adc_variant: str | None = None,
+        connection_type: str | None = None,
+        notes: str | None = None,
+    ) -> BackendInfo:
+        """Return the backend ``name`` of a facility, creating it if needed."""
+        values: dict[str, object] = {
+            "model": None if model is None else str(model),
+            "serial": serial,
+            "hw_platform": hw_platform,
+            "adc_variant": adc_variant,
+            "connection_type": connection_type,
+            "notes": notes,
+        }
+        with Session(self._engine) as session:
+            row = session.exec(
+                select(Backend).where(
+                    col(Backend.facility_id) == facility_id, col(Backend.name) == name
+                )
+            ).first()
+            if row is None:
+                row = Backend(facility_id=facility_id, name=name, **values)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            elif _fill_missing(row, **values):
+                session.commit()
+                session.refresh(row)
+            return _backend_info(row)
+
+    def ensure_host(
+        self,
+        *,
+        facility_id: int,
+        hostname: str,
+        role: HostRole,
+        ip_1gbe: str | None = None,
+        ip_40gbe: str | None = None,
+        mac: str | None = None,
+        serial_device: str | None = None,
+        os: str | None = None,
+        notes: str | None = None,
+    ) -> HostInfo:
+        """Return the machine ``hostname``, creating it if needed."""
+        values: dict[str, object] = {
+            "ip_1gbe": ip_1gbe,
+            "ip_40gbe": ip_40gbe,
+            "mac": mac,
+            "serial_device": serial_device,
+            "os": os,
+            "notes": notes,
+        }
+        with Session(self._engine) as session:
+            row = session.exec(select(Host).where(col(Host.hostname) == hostname)).first()
+            if row is None:
+                row = Host(facility_id=facility_id, hostname=hostname, role=str(role), **values)
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            elif _fill_missing(row, **values):
+                session.commit()
+                session.refresh(row)
+            return _host_info(row)
+
+    def list_antennas(self, *, facility_id: int | None = None) -> list[AntennaInfo]:
+        """List the antennas, optionally restricted to one facility."""
+        with Session(self._engine) as session:
+            statement = select(Antenna).order_by(col(Antenna.name))
+            if facility_id is not None:
+                statement = statement.where(col(Antenna.facility_id) == facility_id)
+            return [_antenna_info(row) for row in session.exec(statement).all()]
+
+    def list_receivers(self, *, facility_id: int | None = None) -> list[ReceiverInfo]:
+        """List the current receivers, optionally of one facility."""
+        with Session(self._engine) as session:
+            statement = (
+                select(Receiver)
+                .where(col(Receiver.valid_to).is_(None))
+                .order_by(col(Receiver.name))
+            )
+            if facility_id is not None:
+                statement = statement.where(col(Receiver.facility_id) == facility_id)
+            return [_receiver_info(row) for row in session.exec(statement).all()]
+
+    def list_backends(self, *, facility_id: int | None = None) -> list[BackendInfo]:
+        """List the backends, optionally of one facility."""
+        with Session(self._engine) as session:
+            statement = select(Backend).order_by(col(Backend.name))
+            if facility_id is not None:
+                statement = statement.where(col(Backend.facility_id) == facility_id)
+            return [_backend_info(row) for row in session.exec(statement).all()]
+
+    def list_hosts(self, *, facility_id: int | None = None) -> list[HostInfo]:
+        """List the machines, optionally of one facility."""
+        with Session(self._engine) as session:
+            statement = select(Host).order_by(col(Host.hostname))
+            if facility_id is not None:
+                statement = statement.where(col(Host.facility_id) == facility_id)
+            return [_host_info(row) for row in session.exec(statement).all()]
 
     # ------------------------------------------------------ people and planning
 

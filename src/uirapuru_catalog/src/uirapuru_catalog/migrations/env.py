@@ -3,11 +3,16 @@
 Alembic environment of the catalog.
 
 There is no ``alembic.ini``: the configuration is built programmatically by
-:func:`uirapuru_catalog.adapters.sql.schema.upgrade_schema`, so ``catalog db
+:func:`uirapuru_catalog.adapters.sql.schema.alembic_config`, so ``catalog db
 upgrade`` works from an installed wheel and the connection string never has to
-be duplicated in a file. ``alembic`` itself still works when invoked by hand:
+be duplicated in a file. ``alembic`` itself still works when invoked by hand
+through that same config (``-c`` would expect an INI file, which this project
+deliberately does not have):
 
-    alembic -x db_url=postgresql+psycopg://... -c <this directory>/env.py revision ...
+    uv run python -c "from alembic import command; from
+    uirapuru_catalog.adapters.sql.schema import alembic_config;
+    command.revision(alembic_config('sqlite:///dev.db'), autogenerate=True,
+    message='next')"
 
 ``render_as_batch`` is enabled on SQLite because it cannot ``ALTER`` a column in
 place — batch mode rewrites the table instead, which keeps the development

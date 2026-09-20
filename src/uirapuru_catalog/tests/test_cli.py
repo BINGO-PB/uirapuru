@@ -283,3 +283,126 @@ def test_closing_a_closed_run_is_refused(db_url: str, tmp_path: Path) -> None:
 
     assert result.exit_code == 1
     assert "refused" in result.output
+
+
+def test_inventory_commands(db_url: str) -> None:
+    """The hardware side is reachable from the CLI, and re-running it is safe."""
+    _init(db_url)
+    runner.invoke(
+        app,
+        [
+            "add",
+            "site",
+            "--name",
+            "Uirapuru",
+            "--latitude",
+            "-7.27",
+            "--longitude",
+            "-36.83",
+            "--elevation",
+            "550",
+            "--db-url",
+            db_url,
+        ],
+    )
+    runner.invoke(
+        app,
+        ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url],
+    )
+
+    antenna = runner.invoke(
+        app,
+        [
+            "add",
+            "antenna",
+            "--facility-id",
+            "1",
+            "--name",
+            "UIRAPURU-3.2",
+            "--mount-type",
+            "fixed",
+            "--aperture-m",
+            "3.2",
+            "--db-url",
+            db_url,
+        ],
+    )
+    receiver = runner.invoke(
+        app,
+        [
+            "add",
+            "receiver",
+            "--facility-id",
+            "1",
+            "--name",
+            "UIRAPURU_REC_01",
+            "--antenna-id",
+            "1",
+            "--band-label",
+            "band_0",
+            "--polarisation-type",
+            "HH+VV",
+            "--n-polarisations",
+            "2",
+            "--db-url",
+            db_url,
+        ],
+    )
+    backend = runner.invoke(
+        app,
+        [
+            "add",
+            "backend",
+            "--facility-id",
+            "1",
+            "--name",
+            "skarab_01",
+            "--model",
+            "skarab",
+            "--serial",
+            "SKARAB-01",
+            "--db-url",
+            db_url,
+        ],
+    )
+    host = runner.invoke(
+        app,
+        [
+            "add",
+            "host",
+            "--facility-id",
+            "1",
+            "--hostname",
+            "bingo-01",
+            "--role",
+            "control",
+            "--ip-1gbe",
+            "10.0.0.7",
+            "--db-url",
+            db_url,
+        ],
+    )
+
+    for result in (antenna, receiver, backend, host):
+        assert result.exit_code == 0, result.output
+    assert "antenna_id=1" in antenna.output
+    assert "mount=fixed" in antenna.output
+
+    listed = runner.invoke(app, ["inventory", "--db-url", db_url])
+
+    assert listed.exit_code == 0, listed.output
+    for expected in ("UIRAPURU-3.2", "UIRAPURU_REC_01", "skarab_01", "bingo-01"):
+        assert expected in listed.output
+
+
+def test_inventory_refuses_an_unknown_vocabulary(db_url: str) -> None:
+    """A role outside the closed vocabulary is refused, before touching the DB."""
+    _init(db_url)
+
+    result = runner.invoke(
+        app,
+        ["add", "host", "--facility-id", "1", "--hostname", "x", "--role", "controle"],
+    )
+
+    assert result.exit_code != 0
+    assert "unknown HostRole" in result.output

@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
-from uirapuru_catalog.adapters.sql.models import SessionRun
+from uirapuru_catalog.adapters.sql.models import SessionRun, catalog_table_names
 from uirapuru_catalog.adapters.sql.schema import initialize_schema, schema_status
 
 
@@ -30,7 +30,9 @@ def test_initialize_creates_tables_and_view(catalog: SqlCatalog, db_url: str) ->
     assert status.missing_tables == ()
     assert status.missing_columns == ()
     assert "obscore" in status.views
-    assert len(status.tables) == 17
+    # every table the models declare must exist (no hardcoded count: the schema
+    # grows with each phase and the test must grow with it)
+    assert len(status.tables) == len(catalog_table_names())
 
 
 def test_status_reports_missing_columns(db_url: str) -> None:
