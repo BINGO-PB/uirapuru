@@ -20,9 +20,18 @@ from pathlib import Path
 from sqlalchemy import text
 
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
+from uirapuru_catalog.application.hashing import sha256_file
 from uirapuru_catalog.application.verify import verify_products
 from uirapuru_catalog.domain.enums import HashStatus, ProductKind
-from uirapuru_catalog.domain.models import ProductDraft
+from uirapuru_catalog.domain.models import (
+    BackendModeDraft,
+    ConfigProfileDraft,
+    ControlSoftwareDraft,
+    FirmwareImageDraft,
+    ProductDraft,
+    RegisterMapDraft,
+    RunDraft,
+)
 
 CLOSE = datetime(2026, 9, 20, 10, 1, tzinfo=UTC)
 
@@ -155,3 +164,146 @@ def test_verify_without_checks_reports_nothing(catalog: SqlCatalog) -> None:
 
     assert report.checks == ()
     assert report.ok
+
+
+def _design(catalog: SqlCatalog, facility_id: int, tmp_path: Path) -> dict[str, Path | int]:
+    """Register a synthetic design with real files; return its paths and mode id."""
+    artifacts = {
+        "bitstream": tmp_path / "design.fpg",
+        "doc": tmp_path / "design.yaml",
+        "script": tmp_path / "design.py",
+        "profile": tmp_path / "design.config.yaml",
+    }
+    artifacts["bitstream"].write_bytes(b"firmware")
+    artifacts["doc"].write_text("# registers\n", encoding="utf-8")
+    artifacts["script"].write_text("#!/usr/bin/env python2.7\n", encoding="utf-8")
+    artifacts["profile"].write_text("adc:\n  data_mode: adc\n", encoding="utf-8")
+
+    firmware = catalog.register_firmware(
+        FirmwareImageDraft(
+            name="design",
+            path=str(artifacts["bitstream"]),
+            sha256=sha256_file(artifacts["bitstream"]),
+        )
+    )
+    catalog.register_register_map(
+        RegisterMapDraft(
+            firmware_sha256=firmware.sha256,
+            path=str(artifacts["doc"]),
+            sha256=sha256_file(artifacts["doc"]),
+        )
+    )
+    software = catalog.register_control_software(
+        ControlSoftwareDraft(
+            name="design",
+            path=str(artifacts["script"]),
+            sha256=sha256_file(artifacts["script"]),
+        )
+    )
+    catalog.register_config_profile(
+        ConfigProfileDraft(
+            name="design",
+            path=str(artifacts["profile"]),
+            sha256=sha256_file(artifacts["profile"]),
+            values={"adc": {"data_mode": "adc"}},
+        )
+    )
+    mode = catalog.define_backend_mode(
+        BackendModeDraft(
+            facility_id=facility_id,
+            name="design",
+            firmware_sha256=firmware.sha256,
+            register_map_sha256="",
+            control_software_sha256=software.sha256,
+            profiles=("design",),
+        )
+    )
+    return {**artifacts, "mode_id": mode.id}
+
+
+def _close_with_sdhdf(
+    catalog: SqlCatalog, *, facility_id: int, mode_id: int, path: Path, digest: str
+) -> None:
+    catalog.open_run(RunDraft(name="obs", facility_id=facility_id, mode_id=mode_id))
+    catalog.close_run(
+        name="obs",
+        utc_end=CLOSE,
+        products=[
+            ProductDraft(
+                kind=ProductKind.SDHDF,
+                name=path.name,
+                path=str(path),
+                sha256=digest,
+                size_bytes=path.stat().st_size,
+            )
+        ],
+    )
+
+
+def test_verify_checks_the_artefacts_a_mode_declares(
+    catalog: SqlCatalog,
+    facility_id: int,
+    make_file: Callable[..., tuple[Path, str]],
+    tmp_path: Path,
+) -> None:
+    """A register map edited after the session is exactly what must be caught."""
+    design = _design(catalog, facility_id, tmp_path)
+    path, digest = make_file("obs.hdf", b"data")
+    _close_with_sdhdf(
+        catalog,
+        facility_id=facility_id,
+        mode_id=int(design["mode_id"]),
+        path=path,
+        digest=digest,
+    )
+
+    report = verify_products(catalog)
+
+    assert report.ok
+    assert {"firmware", "register_map", "control_software", "config_profile"} <= {
+        check.kind for check in report.checks
+    }
+
+    doc = design["doc"]
+    assert isinstance(doc, Path)
+    doc.write_text("# registers, edited after the fact\n", encoding="utf-8")
+    changed = verify_products(catalog)
+
+    assert not changed.ok
+    assert [check.kind for check in changed.checks if check.status is HashStatus.MISMATCH] == [
+        "register_map"
+    ]
+    assert [check.kind for check in changed.checks if check.status is HashStatus.OK] == [
+        "sdhdf",
+        "run_cache",
+        "firmware",
+        "control_software",
+        "config_profile",
+    ]
+
+
+def test_verify_reports_a_missing_artefact(
+    catalog: SqlCatalog,
+    facility_id: int,
+    make_file: Callable[..., tuple[Path, str]],
+    tmp_path: Path,
+) -> None:
+    """A bitstream that is no longer where it was recorded is reported, not ignored."""
+    design = _design(catalog, facility_id, tmp_path)
+    path, digest = make_file("obs.hdf", b"data")
+    _close_with_sdhdf(
+        catalog,
+        facility_id=facility_id,
+        mode_id=int(design["mode_id"]),
+        path=path,
+        digest=digest,
+    )
+    bitstream = design["bitstream"]
+    assert isinstance(bitstream, Path)
+    bitstream.unlink()
+
+    report = verify_products(catalog)
+
+    missing = [check for check in report.checks if check.status is HashStatus.MISSING]
+    assert [check.kind for check in missing] == ["firmware"]
+    assert not report.ok

@@ -636,6 +636,17 @@ class SqlCatalog:
                 statement = statement.where(col(Backend.facility_id) == facility_id)
             return [_backend_info(row) for row in session.exec(statement).all()]
 
+    def get_backend(self, *, name: str, facility_id: int | None = None) -> BackendInfo:
+        """Return the backend ``name``."""
+        with Session(self._engine) as session:
+            statement = select(Backend).where(col(Backend.name) == name)
+            if facility_id is not None:
+                statement = statement.where(col(Backend.facility_id) == facility_id)
+            row = session.exec(statement).first()
+            if row is None:
+                raise UnknownArtifactError(f"unknown backend {name!r}")
+            return _backend_info(row)
+
     def list_hosts(self, *, facility_id: int | None = None) -> list[HostInfo]:
         """List the machines, optionally of one facility."""
         with Session(self._engine) as session:

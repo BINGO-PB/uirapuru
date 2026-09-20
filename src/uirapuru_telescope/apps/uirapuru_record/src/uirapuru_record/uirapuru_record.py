@@ -67,11 +67,15 @@ DEFAULTS = {
     # Recording is registered unless it is explicitly not: a run without a
     # catalog row cannot be traced back to its file. ``None`` means "not
     # configured here", so the registrar's own documented defaults apply.
+    # ``backend``/``mode`` name rows that must exist in the catalog: they are
+    # what answers "which board, which bitstream" for the run.
     "catalog": {
         "db_url": None,
         "facility": None,
         "project_code": None,
         "project_name": None,
+        "backend": None,
+        "mode": None,
     },
 }
 
@@ -103,6 +107,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--facility", help="Catalog facility this recording belongs to")
     parser.add_argument("--project", help="Catalog project code recorded for the run")
+    parser.add_argument("--backend", help="Catalog backend (board) the recording used, by name")
+    parser.add_argument(
+        "--mode", help="Catalog backend mode (bitstream x registers x script), by name"
+    )
     parser.add_argument(
         "--no-register",
         action="store_true",
@@ -180,6 +188,10 @@ def main(argv: list[str] | None = None) -> int:
         catalog_values["facility"] = args.facility
     if args.project:
         catalog_values["project_code"] = args.project
+    if args.backend:
+        catalog_values["backend"] = args.backend
+    if args.mode:
+        catalog_values["mode"] = args.mode
     merged = merge_sections(DEFAULTS, file_cfg, {"record": cli_values, "catalog": catalog_values})
     cfg = merged["record"]
     observer = cfg.get("observer") or getpass.getuser()

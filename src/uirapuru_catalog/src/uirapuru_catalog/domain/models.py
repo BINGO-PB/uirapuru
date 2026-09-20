@@ -552,9 +552,15 @@ class IoDraft:
 
 @dataclass(frozen=True)
 class HashCheck:
-    """Result of checking one product against the file on disk."""
+    """Result of checking one recorded hash against the file on disk.
 
-    product_id: int
+    ``product_id`` is ``None`` when the check is not about a ``product`` row:
+    the derived caches of a run, and the artefacts (bitstream, register map,
+    script, profile) that a run's mode declares, are checked with the same
+    vocabulary so one report covers everything.
+    """
+
+    product_id: int | None
     run_name: str
     kind: str
     name: str

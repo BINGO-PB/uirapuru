@@ -156,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
         record_cmd += ["--compression", args.compression]
     if args.db_url and not args.no_register:
         record_cmd += ["--db-url", args.db_url]
+    if args.device_profile:
+        # the plan names the mode (device profile = bitstream x registers x
+        # script); the recorder records it on the run, so the file can answer
+        # which artefacts produced it
+        record_cmd += ["--mode", args.device_profile]
 
     control_cmd = [
         args.acquire_python,

@@ -14,10 +14,19 @@ from pathlib import Path
 import numpy as np
 from bingo_sdhdf import factory as sdhdf_factory
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
-from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.application.hashing import sha256_file, sha256_text
 from uirapuru_catalog.domain.enums import PassKind
+from uirapuru_catalog.domain.models import (
+    BackendModeDraft,
+    ControlSoftwareDraft,
+    FirmwareImageDraft,
+    RegisterMapDraft,
+)
 
-from uirapuru_record.adapters.catalog_registry import CatalogRunRegistrar
+from uirapuru_record.adapters.catalog_registry import (
+    CatalogRunRegistrar,
+    CatalogSettings,
+)
 from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
 
 
@@ -97,6 +106,82 @@ def test_registration_failure_keeps_the_recording(tmp_path: Path, metadata_file:
     assert "catalog is down" in result.registration_error
     assert output.is_file()
     assert sdhdf_factory.validate_sdhdf(output, version="bingo-1.0").ok
+
+
+def test_sink_records_backend_and_mode(
+    tmp_path: Path, metadata_file: Path, catalog_url: str
+) -> None:
+    """The run answers which board and which bitstream produced it (F2)."""
+    catalog = SqlCatalog(catalog_url)
+    catalog.initialize()
+    site = catalog.ensure_site(
+        name="Uirapuru",
+        latitude_deg=-7.2719,
+        longitude_deg=-36.8383,
+        elevation_m=550.0,
+        timezone="America/Fortaleza",
+    )
+    facility = catalog.ensure_facility(site_id=site.id, name="Uirapuru")
+    backend = catalog.ensure_backend(facility_id=facility.id, name="skarab_01")
+    bitstream = tmp_path / "design.fpg"
+    bitstream.write_bytes(b"firmware")
+    firmware = catalog.register_firmware(
+        FirmwareImageDraft(name="design", path=str(bitstream), sha256=sha256_file(bitstream))
+    )
+    catalog.register_register_map(
+        RegisterMapDraft(
+            firmware_sha256=firmware.sha256,
+            path=str(tmp_path / "design.yaml"),
+            sha256=sha256_text("registers"),
+        )
+    )
+    software = catalog.register_control_software(
+        ControlSoftwareDraft(
+            name="design",
+            path=str(tmp_path / "design.py"),
+            sha256=sha256_text("script"),
+        )
+    )
+    mode = catalog.define_backend_mode(
+        BackendModeDraft(
+            facility_id=facility.id,
+            name="design",
+            firmware_sha256=firmware.sha256,
+            register_map_sha256="",
+            control_software_sha256=software.sha256,
+        )
+    )
+    registrar = CatalogRunRegistrar.from_settings(
+        CatalogSettings(db_url=catalog_url, backend="skarab_01", mode="design")
+    )
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=256, registrar=registrar)
+    sink.add_frame(0, 1.0, np.zeros(256, dtype="<f4"))
+
+    result = sink.close()
+
+    run = catalog.get_run(name="obs")
+    assert result.registration_error is None
+    assert run.backend_id == backend.id
+    assert run.mode_id == mode.id
+
+
+def test_sink_registers_without_the_link_when_the_mode_is_unknown(
+    tmp_path: Path, metadata_file: Path, catalog_url: str
+) -> None:
+    """An unregistered mode costs the link, never the recording or its row."""
+    registrar = CatalogRunRegistrar.from_settings(CatalogSettings(db_url=catalog_url, mode="ghost"))
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=256, registrar=registrar)
+    sink.add_frame(0, 1.0, np.zeros(256, dtype="<f4"))
+
+    result = sink.close()
+
+    assert result.registered is True
+    assert result.registration_error is None
+    assert output.is_file()
+    assert sdhdf_factory.validate_sdhdf(output, version="bingo-1.0").ok
+    assert SqlCatalog(catalog_url).get_run(name="obs").mode_id is None
 
 
 def test_sink_chunked_flush_records_history(tmp_path: Path, metadata_file: Path) -> None:

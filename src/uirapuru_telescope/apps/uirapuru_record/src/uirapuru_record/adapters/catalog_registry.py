@@ -49,7 +49,11 @@ from uirapuru_catalog.domain.models import (
     RunDraft,
     RunInfo,
 )
-from uirapuru_catalog.ports.catalog import CatalogPort, UnknownRunError
+from uirapuru_catalog.ports.catalog import (
+    CatalogPort,
+    UnknownArtifactError,
+    UnknownRunError,
+)
 
 #: Geographic parameters of the Uirapuru telescope, used to create the site row.
 DEFAULT_SITE_NAME = "Uirapuru"
@@ -78,9 +82,21 @@ def _as_optional_bool(values: Mapping[str, object], key: str) -> bool | None:
     return None if value is None else bool(value)
 
 
+def _as_optional_str(values: Mapping[str, object], key: str) -> str | None:
+    value = values.get(key)
+    return None if value in (None, "") else str(value)
+
+
 @dataclass(frozen=True)
 class CatalogSettings:
-    """Where the catalog lives and which inventory a recording belongs to."""
+    """Where the catalog lives and which inventory a recording belongs to.
+
+    ``backend`` and ``mode`` are *names* of rows that must already exist in the
+    catalog: the recording declares which board it recorded with and which
+    artefacts (bitstream, registers, script) the run used. A wrong name is
+    reported when the run is closed — never invented into a new row, because a
+    typo that silently creates inventory is worse than a run with no link.
+    """
 
     db_url: str
     facility: str = "Uirapuru"
@@ -91,6 +107,8 @@ class CatalogSettings:
     timezone: str = DEFAULT_TIMEZONE
     project_code: str = DEFAULT_PROJECT_CODE
     project_name: str = DEFAULT_PROJECT_NAME
+    backend: str | None = None
+    mode: str | None = None
     create_schema: bool | None = None
 
     @classmethod
@@ -111,6 +129,8 @@ class CatalogSettings:
             timezone=_as_str(values, "timezone", cls.timezone),
             project_code=_as_str(values, "project_code", cls.project_code),
             project_name=_as_str(values, "project_name", cls.project_name),
+            backend=_as_optional_str(values, "backend"),
+            mode=_as_optional_str(values, "mode"),
             create_schema=_as_optional_bool(values, "create_schema"),
         )
 
@@ -135,6 +155,8 @@ class CatalogRunRegistrar:
         self._log = log
         self._facility_id: int | None = None
         self._project_id: int | None = None
+        self._backend_id: int | None = None
+        self._mode_id: int | None = None
         self._observer_ids: dict[str, int] = {}
 
     @classmethod
@@ -193,6 +215,49 @@ class CatalogRunRegistrar:
             self._observer_ids[observer] = person_id
         return person_id
 
+    def _backend_id_of(self) -> int | None:
+        """Resolve the configured backend name once; unknown means no link.
+
+        The link is an *enhancement* of the record: an unregistered backend or
+        mode is warned about and the run is still registered, because losing the
+        catalog row would lose the traceability the catalog exists for. Only a
+        genuinely broken catalog (unreachable, wrong schema) is an error, and
+        that one is reported by the caller that closes the run.
+        """
+        if self._settings.backend is None:
+            return None
+        if self._backend_id is None:
+            try:
+                backend = self._catalog.get_backend(
+                    name=self._settings.backend, facility_id=self._ensure_facility()
+                )
+            except UnknownArtifactError as exc:
+                self._warn(str(exc))
+                return None
+            self._backend_id = backend.id
+        return self._backend_id
+
+    def _mode_id_of(self) -> int | None:
+        """Resolve the configured mode name once; unknown means no link."""
+        if self._settings.mode is None:
+            return None
+        if self._mode_id is None:
+            try:
+                mode = self._catalog.get_backend_mode(
+                    name=self._settings.mode, facility_id=self._ensure_facility()
+                )
+            except UnknownArtifactError as exc:
+                self._warn(str(exc))
+                return None
+            self._mode_id = mode.id
+        return self._mode_id
+
+    def _warn(self, message: str) -> None:
+        """Report a non-fatal problem without requiring a logger."""
+        if self._log is not None:
+            msg = f"catalog link not recorded: {message}"
+            self._log.warning(msg)
+
     def _recorded_start(self, name: str, fallback: datetime) -> datetime:
         """The start already recorded for ``name``, or ``fallback`` when unknown."""
         try:
@@ -223,6 +288,8 @@ class CatalogRunRegistrar:
         draft = RunDraft(
             name=name,
             facility_id=self._ensure_facility(),
+            backend_id=self._backend_id_of(),
+            mode_id=self._mode_id_of(),
             session_name=session_name or name,
             project_id=self._ensure_project(),
             observer_id=self._ensure_observer(observer),

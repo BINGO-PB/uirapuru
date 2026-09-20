@@ -83,7 +83,7 @@ class UnknownRunError(LookupError):
 
 
 class UnknownArtifactError(LookupError):
-    """A firmware, register map, script or profile referenced by hash is absent.
+    """An inventory or artefact row referenced by name/hash is not registered.
 
     The modes are built out of *content hashes* (ADR-0011 §4), so a typo or a
     never-imported artefact is a normal operator mistake and gets its own error
@@ -202,6 +202,10 @@ class CatalogPort(Protocol):
 
     def list_backends(self, *, facility_id: int | None = None) -> list[BackendInfo]:
         """List the backends, optionally of one facility."""
+        ...
+
+    def get_backend(self, *, name: str, facility_id: int | None = None) -> BackendInfo:
+        """Return the backend ``name``; ``UnknownArtifactError`` when unknown."""
         ...
 
     def list_hosts(self, *, facility_id: int | None = None) -> list[HostInfo]:

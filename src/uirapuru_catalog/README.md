@@ -55,17 +55,27 @@ uirapuru-catalog add project --code BS-001 --name "BINGO Survey"
 uirapuru-catalog add person --full-name "Luciano Barosi" --email lbarosi@example.org
 uirapuru-catalog add account --person-id 1 --username barosi --role admin
 
-# 2. the run: the plan is stored as a hashed snapshot, not as a path
+# 2. the design: which bitstream × registers × script, by content hash
+uirapuru-catalog import design --name uirapuru_decimation8_1k --facility-id 1 \
+    --doc pipelines/yaml/uirapuru_decimation8_1k_fix.yaml \
+    --script pipelines/python/uirapuru_decimation8_1k.py \
+    --config pipelines/yaml/uirapuru_decimation8_1k.config.yaml
+uirapuru-catalog modes            # the modes and the hashes they bind
+uirapuru-catalog artefacts        # the bitstreams, scripts and profiles
+uirapuru-catalog inventory        # antennas, receivers, backends, hosts
+
+# 3. the run: the plan is stored as a hashed snapshot, not as a path
 uirapuru-catalog run open --name first_light --facility-id 1 \
     --plan observation.toml --observer-id 1
 uirapuru-catalog run pass --run first_light --ordinal 1 --kind sky --source spead
 
-# 3. close it: the products are hashed on registration
+# 4. close it: the products are hashed on registration
 uirapuru-catalog run close --run first_light --product sdhdf:products/first_light.hdf \
     --host bingo-02 --calibration-mode ON
 
-# 4. what the catalog claims must still be true
+# 5. what the catalog claims must still be true
 uirapuru-catalog verify            # exit 1 on a missing or changed file
+                                  # (products *and* the artefacts of a mode)
 uirapuru-catalog runs
 uirapuru-catalog run show --run first_light
 ```
@@ -92,7 +102,7 @@ the recorder (ADR-0011 §14).
 |---|---|---|
 | **F1** | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_lineage, pipeline_run, release, release_product` + the `obscore` view + `catalog verify` + the Alembic baseline | ✅ this delivery |
 | **F1.5** | `uirapuru_record` records through this catalog (run, pass, hashed product) instead of the retired SQLModel one | ✅ this delivery |
-| F2 | inventory & firmware (`backend, host, firmware_image, register_map, control_software, config_profile, backend_mode`) | ⬜ |
+| **F2** | hardware (`antenna, feed, receiver, backend, host`) and mode definitions (`firmware_image, register_map, control_software, config_profile, backend_mode`) + the importer for the generated `.fpg` YAML | ✅ this delivery |
 | F3 | execution detail (`runtime_snapshot, session_report, pointing, software_environment`) | ⬜ |
 | F4 | scientific provenance (`calibration`, lineage automation, releases/DOI) | ⬜ |
 

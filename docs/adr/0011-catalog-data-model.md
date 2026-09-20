@@ -538,7 +538,7 @@ machinery: no compatibility views, no back-fill script, no dual-model period.
 | Phase | Content | Why in this order |
 |---|---|---|
 | **F1** ✅ | `site, facility, project, person, account, membership, observation_request, procedure, session_run, run_pass, product, product_location, product_lineage, pipeline_run, pipeline_run_io, release, release_product`, the ObsCore view, `catalog verify`, and the Alembic baseline that owns the schema | Answers "which products came from which run, and does the file still hash the same?"; Alembic and the column-level `db status` come with it, because retrofitting them later is what leaves a schema drifting |
-| **F2** | `backend, host, firmware_image, register_map, control_software, config_profile, backend_mode, backend_mode_profile` + the importer for the generated `.fpg` YAML | Binds FPG ↔ registers ↔ control script, so "which bitstream produced this run" is answerable by hash |
+| **F2** ✅ | `antenna, feed, receiver, backend, host` + `firmware_image, register_map, control_software, config_profile, backend_mode, backend_mode_profile` + the importer for the generated `.fpg` YAML (§15) | Binds FPG ↔ registers ↔ control script, so "which bitstream produced this run" is answerable by hash |
 | **F3** | `runtime_snapshot, session_report, pointing, software_environment` | What actually ran (resolved configuration, session report, pointing), not what was intended |
 | **F4** | `calibration`, automatic lineage, releases/DOI, netCDF lineage | Scientific provenance of derived products |
 
@@ -652,3 +652,60 @@ run is *not* traceable instead of assuming it is.
 Verified by `tests/record/` on SQLite and by the control-plane E2E with the
 catalog on real PostgreSQL (`tests/control/integration/test_e2e_simulate.py`,
 `-m postgres`).
+
+## 15. Implemented in F2 (2026-09-20)
+
+The hardware side of the installation and the mode definitions, plus the importer
+that fills them from the artefacts the SKARAB toolchain already generates.
+Delivered on top of §14 in three commits:
+
+| Commit | Content |
+|---|---|
+| `5171f34` | `antenna`, `feed`, `receiver`, `backend`, `host` — `catalog add …`, `catalog inventory`, Alembic `0002_f2` |
+| `60d5b5c` | `firmware_image`, `register_map`, `control_software`, `config_profile`, `backend_mode`, `backend_mode_profile` — the importer, `catalog import …`, `add mode`, `artefacts`, `modes`, Alembic `0003_f2` |
+| the F2c commit | the run ↔ mode link (`session_run.backend_id`/`mode_id`), the recorder wiring (`--backend`, `--mode` resolved from the plan's `device_profile`) and `verify` checking the artefacts a mode declares |
+
+Decisions worth keeping, in the order they mattered:
+
+- **The artefact is its content.** `firmware_image.sha256` is unique: the same
+  hash is the same artefact, and a recompiled design is a *new revision* instead
+  of an overwritten row. Everything that identifies an artefact inside a mode is
+  a hash — which is also why the CLI accepts a hash *or* a name everywhere.
+- **The register map belongs to the bitstream** (`UNIQUE(firmware_id)`), so
+  `define_backend_mode` resolves it from the firmware instead of trusting a
+  second hash the caller could pass inconsistently: an incoherent mode cannot be
+  assembled in the first place.
+- **A derived artefact is refreshed, an immutable one is not.** Re-importing a
+  register map replaces it (a better generator must be able to improve the
+  documentation) and a configuration profile is keyed by name; the *run-level*
+  truth of what a session used is `runtime_snapshot.profile_sha256` (F3).
+- **The importer recomputes the bitstream hash** whenever the `.fpg` is
+  reachable, and refuses a document that no longer matches it. Offline import is
+  allowed, but it says so (`bitstream_checked=False`) instead of pretending.
+- **Nothing is recorded that the file does not say**: the interpreter comes from
+  the script's shebang and the accepted options from its own `add_argument`
+  calls.
+- **Inventory registration completes, it never overwrites**: a second `add`
+  fills the empty columns and leaves the recorded facts alone. A receiver is
+  versioned through a `valid_from` that is never NULL, because a NULL inside a
+  unique key is distinct on both backends and would silently allow duplicates.
+- **A wrong mode name costs the link, never the recording or its row**: the
+  recorder resolves `backend`/`mode` when the run is registered, and an
+  unregistered name is a warning (the run is recorded without the link) rather
+  than a failure, because losing the catalog row would lose exactly the
+  traceability the catalog exists for (§14 keeps the harder rule: a *catalog*
+  failure is reported, and the file is never lost either).
+- **`verify` covers the mode too**: for every run that has one, the bitstream,
+  register map, control script and profiles it declares are hashed again, so a
+  YAML edited after the session is reported as `MISMATCH` instead of quietly
+  becoming the truth.
+
+Two `alembic --autogenerate` defects were hit again and are documented in the
+migrations themselves: the JSONB variant renders `Text()` unqualified, and a
+batch-created foreign key on `session_run` cannot name the F1 constraints — that
+link is a plain `ALTER TABLE ... ADD COLUMN ... REFERENCES` instead, which SQLite
+accepts as long as the column is nullable.
+
+Still open (unchanged from §12): pointing sampling and `runtime_snapshot` (F3),
+`calibration`, automatic lineage and DOI/manifest (F4), and the retirement of the
+superseded SQLModel catalog inside `bingo_sdhdf_files`.

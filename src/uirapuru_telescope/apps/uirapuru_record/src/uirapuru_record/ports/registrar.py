@@ -20,10 +20,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from uirapuru_catalog.domain.enums import PassKind, SourceKind, StreamTransport
-from uirapuru_catalog.domain.models import PassInfo, ProductDraft, RunInfo
+if TYPE_CHECKING:  # pragma: no cover - typing only, keeps the import path light
+    from uirapuru_catalog.domain.enums import PassKind, SourceKind, StreamTransport
+    from uirapuru_catalog.domain.models import PassInfo, ProductDraft, RunInfo
 
 
 class RunRegistrarPort(Protocol):

@@ -462,7 +462,8 @@ def test_import_design_then_list_artefacts_and_modes(db_url: str, tmp_path: Path
         ],
     )
     runner.invoke(
-        app, ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url]
+        app,
+        ["add", "facility", "--name", "Uirapuru", "--site-id", "1", "--db-url", db_url],
     )
     files = _design_files(tmp_path)
 
