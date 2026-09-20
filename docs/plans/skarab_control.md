@@ -40,8 +40,8 @@ radiotelescópio Uirapuru/BINGO, com base no fluxo de controle em
 - `Observations/Uirapuru_24h_31082026/observation_metadata.json` e
   `refs/observation_metadata.json` — metadados de observação (Uirapuru e
   BINGO) aceitos por `bingo_sdhdf.factory.init_observation`.
-- `.promps/todo.md` (§ Acquisition System e NEXT SPRINT) e
-  `.promps/implementation_plan.md` (fases 11–13) — histórico e escopo das
+- `.promps/todo.md` (BINGO_SDHDF repository) (§ Acquisition System e NEXT SPRINT) e
+  `.promps/implementation_plan.md` (BINGO_SDHDF repository) (fases 11–13) — histórico e escopo das
   apps Uirapuru.
 - `docs/adr/0005-acquisition-system.md` e `docs/adr/0006-sdhdf-next-sprint.md`
   — decisões de arquitetura das apps de aquisição.

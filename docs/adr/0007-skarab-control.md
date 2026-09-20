@@ -1,7 +1,7 @@
 # ADR-0007 — Skarab Control: control plane for Uirapuru observations
 
 - **Status:** accepted — delivered (phases 1–7 of
-  `.promps/skarab_control.md`, exercised in loopback)
+  `docs/plans/skarab_control.md`, exercised in loopback)
 - **Date:** 2026-09
 - **Deciders:** BINGO collaboration software group (reviewer: LB)
 - **Relates to:** [ADR-0001](0001-hexagonal-architecture.md),

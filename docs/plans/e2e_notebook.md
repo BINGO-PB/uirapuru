@@ -708,7 +708,7 @@ carga hot levanta o contínuo e não tem linha).
   - Célula markdown do notebook com os comandos manuais equivalentes
     (control plane + os 3 processos).
   - `CHANGELOG.md` (`## [Unreleased]` → `### Added`/`### Changed`).
-  - `.promps/barosil.md` (sprint + hash) — **pendente**: o hash é do commit
+  - `.promps/barosil.md` (BINGO_SDHDF repository) (sprint + hash) — **pendente**: o hash é do commit
     do autor (o agente não commita).
   - Portas: `pre-commit run` ✅, `pytest` ✅ (exit 0), `mkdocs build` ✅
     (rc 0; só os 4 avisos de link pré-existentes).

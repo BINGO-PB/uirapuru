@@ -3,8 +3,8 @@
 > Documento de acompanhamento (português). Mostra a estrutura e as
 > funcionalidades de cada subsistema do workspace e o estado de cada um
 > (funcional × stub × pendente de hardware/CI). Fases do controle:
-> `.promps/skarab_control.md` (entregues 1–7 em loopback); roadmap principal:
-> `.promps/implementation_plan.md`.
+> `docs/plans/skarab_control.md` (entregues 1–7 em loopback); roadmap principal:
+> `.promps/implementation_plan.md` (BINGO_SDHDF repository).
 
 ## 1. Visão geral do ecossistema
 

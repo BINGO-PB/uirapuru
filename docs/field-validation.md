@@ -16,7 +16,7 @@ observing session.
 | # | Item | Where / how | Status |
 |---|---|---|---|
 | 1 | Checkout of the repository on the **LAN acquisition machine** (the one with the SKARAB), at `launcher.remote_repo` | `git clone` + `pip install -e ".[dev]"` (py3 side) | ✅ documented |
-| 2 | **`casperfpga` py2.7 environment** for `uirapuru_acquire` (conda) | per [ADR-0005](../adr/0005-acquisition-system.md) | ⬜ field |
+| 2 | **`casperfpga` py2.7 environment** for `uirapuru_acquire` (conda) | per [ADR-0005](https://github.com/BINGO-PB/BINGO_SDHDF/blob/main/docs/adr/0005-acquisition-system.md) | ⬜ field |
 | 3 | **Device profile YAML** on the acquisition machine next to the field pipeline: board IP(s), FPG path, register values, ADC setup, capture blocks (and the `spead.registers` slots left `null` for the run to fill) | `<device_profile>.config.yaml`; `observation.toml` only names it (`[acquisition] device_profile`) | ⬜ field |
 | 4 | SPEAD2 / packet source if exercising `source = "spead"` | real `spead2` on the LAN | ⬜ field |
 | 5 | SSH key to the LAN machine (passwordless) | `ssh-keygen` + `ssh-copy-id` | ✅ documented |

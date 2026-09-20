@@ -1,6 +1,6 @@
 # ADR-0010 — Acquisition over real SPEAD and the Python 2.7 × 3 layering
 
-- **Status:** accepted — delivered (F1–F8 of `.promps/e2e_notebook.md`,
+- **Status:** accepted — delivered (F1–F8 of `docs/plans/e2e_notebook.md`,
   exercised end-to-end in loopback with the fake SKARAB)
 - **Date:** 2026-09-15
 - **Deciders:** BINGO collaboration software group (reviewer: LB)
@@ -87,7 +87,7 @@ Consequences, all verified against a captured packet (`8288 B` = 8 B header +
 - The byte order inside each word, the number of channels per heap (8192 B is
   **512** channels by this layout, against `nchannels = 1024` in the plan) and
   whether the payload needs the same interleave plus `fftshift` as the BRAM
-  read are **pending a short `.pcap`** (`.promps/e2e_notebook.md` section 5.2,
+  read are **pending a short `.pcap`** (`docs/plans/e2e_notebook.md` section 5.2,
   P8); `receiver/payload.py` holds the layout constants.
 
 The sender is `skarab/adapters/spead_stream_server.py` (one `UdpStream`, a
@@ -197,6 +197,6 @@ The facts reach the machine that needs them through `ObservationRequest` →
   must be started (as a process or a console script) alongside the
   controller.
 - Still open (to close against a hardware capture, see §9 of
-  `.promps/e2e_notebook.md`): the exact semantics of `0x9600` relative to
+  `docs/plans/e2e_notebook.md`): the exact semantics of `0x9600` relative to
   `sync_time`, the payload endianness, and the `1024 × 1` vs `1024 × 2`
   payload shape.

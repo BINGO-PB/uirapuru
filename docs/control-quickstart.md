@@ -1,7 +1,7 @@
 # Uirapuru control — quickstart (control plane)
 
 `uirapuru_control` is the **control plane** of a Uirapuru/BINGO observation
-(see [ADR-0007](../adr/0007-skarab-control.md)): it owns the scheduler,
+(see [ADR-0007](adr/0007-skarab-control.md)): it owns the scheduler,
 the SKARAB configuration step, the telemetry/monitor and the launch of the
 acquisition software. It does **not** reimplement the acquisition plane —
 `uirapuru_acquire`, `uirapuru_record` and `uirapuru_orchestrator` run as
@@ -196,6 +196,6 @@ itself (`source = "bram"`) or emits a real INAF **SPEAD-64-48** stream that
 session, stream, file inspection, waterfall — is the notebook
 `notebooks/01_E2E_BINGO_SDHDF.ipynb`.
 
-Full lifecycle details and phase history: `.promps/skarab_control.md`
+Full lifecycle details and phase history: `docs/plans/skarab_control.md`
 (phases 1–7) and the field runbook:
 [Field validation (Uirapuru/SKARAB)](field-validation.md).
