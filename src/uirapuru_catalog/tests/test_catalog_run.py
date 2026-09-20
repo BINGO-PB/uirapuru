@@ -304,6 +304,51 @@ def test_runs_are_listed_newest_first(
     assert [run.name for run in catalog.list_runs(status=RunStatus.PLANNED)] == ["undated"]
 
 
+def test_calibration_append_reopens_a_closed_session_with_force(
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    facility_id: int,
+    make_file: Callable[..., tuple[Path, str]],
+) -> None:
+    """One session == one SDHDF file: a calibrator pass appends to it.
+
+    The sky pass creates and closes the file; the hot pass then writes its
+    calibrator data into the *same* file, so both the run metadata and the
+    recorded hash change. The catalog accepts that only with an explicit
+    ``force`` (a closed run is delivered data), the pass list only grows, and
+    the re-close re-records the hash — which is what makes the change visible to
+    ``verify`` instead of leaving a stale product behind.
+    """
+    open_run("session")
+    path, sky_digest = make_file("session.hdf", b"sky")
+    catalog.add_pass(run_name="session", draft=PassDraft(ordinal=1, name="sky", kind=PassKind.SKY))
+    catalog.close_run(name="session", utc_end=CLOSE, products=[_sdhdf_draft(path, sky_digest)])
+
+    catalog.open_run(
+        RunDraft(name="session", facility_id=facility_id, calibration_mode="hot"),
+        force=True,
+    )
+    appended = catalog.add_pass(
+        run_name="session",
+        draft=PassDraft(ordinal=2, name="hot", kind=PassKind.HOT),
+        force=True,
+    )
+    _, session_digest = make_file("session.hdf", b"sky+hot")
+    run = catalog.close_run(
+        name="session",
+        utc_end=datetime(2026, 9, 20, 10, 30, tzinfo=UTC),
+        products=[_sdhdf_draft(path, session_digest)],
+        calibration_mode="hot",
+        force=True,
+    )
+
+    assert appended.ordinal == 2
+    assert [item.ordinal for item in catalog.list_passes(run_name="session")] == [1, 2]
+    assert run.calibration_mode == "hot"
+    assert run.sdhdf_sha256 == session_digest
+    assert len(catalog.list_products(run_name="session")) == 1
+
+
 def test_obscore_view_projects_the_run(catalog: SqlCatalog, open_run: Callable[..., int]) -> None:
     open_run(
         "first_light",

@@ -307,14 +307,19 @@ class SqlCatalog:
 
     # --------------------------------------------------------------- execution
 
-    def open_run(self, draft: RunDraft) -> RunInfo:
-        """Open (or update) the run ``draft.name``; refuse a closed one."""
+    def open_run(self, draft: RunDraft, *, force: bool = False) -> RunInfo:
+        """Open (or update) the run ``draft.name``; refuse a closed one.
+
+        ``force`` accepts an update to a run that is already closed — the case
+        of a calibration pass appended to the session file the run registered.
+        The run stays closed until the caller closes it again.
+        """
         with Session(self._engine) as session:
             row = _run_row(session, draft.name)
             if row is None:
                 row = SessionRun(name=draft.name, facility_id=draft.facility_id)
                 session.add(row)
-            elif row.utc_end is not None:
+            elif row.utc_end is not None and not force:
                 raise RunAlreadyClosedError(
                     f"run {draft.name!r} is closed; a closed run is delivered data"
                 )
@@ -347,11 +352,16 @@ class SqlCatalog:
             session.refresh(run)
             return _run_info(run)
 
-    def add_pass(self, *, run_name: str, draft: PassDraft) -> PassInfo:
-        """Append an observing pass to ``run_name``, refusing a closed run."""
+    def add_pass(self, *, run_name: str, draft: PassDraft, force: bool = False) -> PassInfo:
+        """Append an observing pass to ``run_name``, refusing a closed run.
+
+        ``force`` accepts the append on a closed run (a calibration pass
+        appended to the same SDHDF file); the run stays closed and the file hash
+        is re-recorded by the following ``close_run``.
+        """
         with Session(self._engine) as session:
             run = _run_row_or_raise(session, run_name)
-            if run.utc_end is not None:
+            if run.utc_end is not None and not force:
                 raise RunAlreadyClosedError(
                     f"run {run_name!r} is closed; refusing to add a pass to delivered data"
                 )

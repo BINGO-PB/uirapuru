@@ -142,16 +142,23 @@ class CatalogPort(Protocol):
 
     # ---------------------------------------------------------------- execution
 
-    def open_run(self, draft: RunDraft) -> RunInfo:
+    def open_run(self, draft: RunDraft, *, force: bool = False) -> RunInfo:
         """Open (or update) the run ``draft.name``.
 
-        Raises ``RunAlreadyClosedError`` when the run is closed and neither a
-        re-open was requested nor the caller passed ``force`` semantics.
+        A closed run is *delivered data*: updating its metadata requires
+        ``force=True``, which is what a recorder does when a calibration pass is
+        appended to the session file it already registered. Without ``force`` a
+        closed run raises ``RunAlreadyClosedError``.
         """
         ...
 
-    def add_pass(self, *, run_name: str, draft: PassDraft) -> PassInfo:
-        """Append an observing pass to ``run_name``, refusing closed runs."""
+    def add_pass(self, *, run_name: str, draft: PassDraft, force: bool = False) -> PassInfo:
+        """Append an observing pass to ``run_name``, refusing closed runs.
+
+        ``force=True`` accepts a pass on a closed run (a calibration pass
+        appended to the same SDHDF file); the run stays closed and the file hash
+        is re-recorded by the following ``close_run``.
+        """
         ...
 
     def close_run(
