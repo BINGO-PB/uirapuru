@@ -65,7 +65,10 @@ The 375 MHz is not a claim: the ramp probe measured the comb period at
 spacing of the SPEAD heap timestamps, not the requested value),
 `controller_configuration.ACQUISITION_SOFTWARE_NAME`/`_VERSION` and the
 `metadata/software_versions` rows (one per distribution in the pipeline). It also
-refuses to invent an axis: with no band group in the metadata it falls back to
+checkpoints the file on a time interval — 300 s by default, `--flush-seconds` —
+because a session that only writes on close has nothing on disk to recover: an
+unattended two-hour run would hold every frame in memory until the end. With no
+band group in the metadata it falls back to
 the design's own grid, and it warns when the declared channel count disagrees with
 the one it writes — the mismatch that produced 1500-sized `flags` over a
 1024-channel `data`.
@@ -115,14 +118,19 @@ either, so the field is left **undeclared** here rather than asserted.
   `[::-1]` + `fftshift` of that script would rotate the band by half.
 - **The mirror axis.** The ramp's spectrum is symmetric about channel 510 to four
   digits (`xx[0] == xx[1020]`, `xx[1] == xx[1019]`, asymmetry index 0.0000): the
-  band is its own mirror, so the *direction* of the axis is not a property of the
-  data. It is settled by a signal whose frequency is known independently — a CW
-  tone, or the **GNSS** allocations inside the band (GPS L2 at 1227.60 MHz,
-  GLONASS L2 ≈ 1246 MHz, Galileo E5b / BeiDou B2 at 1207.14 MHz), which the
-  two-hour run is designed to catch: under "channel 0 = 932.5 MHz" the L2 plateau
-  lands in channels 775–835, and inverted it lands in 188–248.
+  band is very nearly its own mirror, so the *direction* of the axis may not be a
+  property of a magnitude spectrum at all. The test is a signal whose frequency
+  is known independently — a CW tone, or the **GNSS** allocations inside the band
+  (GPS L2 at 1227.60 MHz, GLONASS L2 ≈ 1246 MHz, Galileo E5b / BeiDou B2 at
+  1207.14 MHz): under "channel 0 = 932.5 MHz" that near-contiguous 1197–1260 MHz
+  plateau lands in channels 721–894, and inverted it lands in 129–302. The
+  13-minute reconnaissance could **not** separate them — see below — so the
+  direction stays open, and if the halves are mirrors of each other the direction
+  becomes a convention (the DDC's mix sign and the FFT's bin order) whose sign
+  lives in the *cross* products (`im_xy` is antisymmetric about the centre, and
+  the SDHDF carries only `xx` today).
 
-## What the 60 s rehearsal found (2026-09-21)
+## What the rehearsals found (2026-09-21)
 
 A 53-frame rehearsal through the whole chain (`gnss_rehearsal`, 53 frames in
 60 s, `dropped=0`, SDHDF valid with 0 issues, registered with one product)
@@ -147,6 +155,17 @@ this repository alone:
    (`uirapuru_acquire/skarab/adapters/casperfpga_adapter.py`) and the session
    only records because the board was already configured and streaming. That is
    tolerable for a supervised run and a hazard for an unattended one.
+4. **A frequency-fixed feature is not a noise problem.** The 13-minute
+   reconnaissance (`gnss_2h.hdf`, 757 one-second integrations) put the
+   per-channel noise at 0.16 % in a single integration and 0.006 % in the mean,
+   so noise is not what hides the expected ~1 % GNSS plateau: the spectrum's own
+   structure is -- and structure does not average down. Masking a 174-channel
+   region and fitting a polynomial on the rest leaves a bump inside the mask for
+   *either* hypothesis (+41 % with the direct mask, +38 % with the mirrored one),
+   so that test is symmetric by construction and cannot decide. Separating the
+   plateau needs a **bandpass model** (the DDC LO moved and the two spectra
+   compared in RF, a laboratory sweep of the chain, or a spline validated on a
+   control region), not more integration time.
 
 ## Consequences
 

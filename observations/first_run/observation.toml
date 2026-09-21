@@ -19,7 +19,7 @@ version = "1.0"
 # run, and the SDHDF path is deterministic (`<output_dir>/<name>.hdf`). The
 # rehearsal of this plan ran as `first_run`; the hardware runs carry their own
 # name so neither overwrites the other's file.
-name = "gnss_2h"
+name = "gnss_2h_b"
 # relative to the repository root: the products of this observation stay with
 # the observation, not in a shared directory
 output_dir = "observations/first_run/products"
@@ -101,7 +101,7 @@ timeout_s = 300.0
 # --- the observing series (one SDHDF file holds them all) --------------------
 [[observations]]
 id = "01"
-name = "gnss_2h_sky"
+name = "gnss_2h_b_sky"
 mode = "sky"                          # sky -> astronomy_data
 # 2 h de integrações de 1 s (acc_len 366210 no profile): 7200 linhas de 4 KB =
 # 29,5 MB. Os marcadores de frequência são as faixas GNSS dentro da banda:
