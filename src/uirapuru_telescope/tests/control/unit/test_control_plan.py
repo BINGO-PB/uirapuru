@@ -63,6 +63,8 @@ def test_build_requests_from_plan(workspace_root: Path) -> None:
     assert first.spead_port == 9999
     assert first.spead_host == "127.0.0.1"
     assert first.upload_fpg is True
+    # the board the run is linked to in the catalog is the plan's device
+    assert first.backend == "skarab_01"
     # the hardware is resolved from the profile at launch time, not here:
     # the request carries only which profile to use
     assert first.skarab.profile == "uirapuru_decimation8_1k"

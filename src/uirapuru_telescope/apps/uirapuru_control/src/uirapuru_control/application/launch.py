@@ -108,6 +108,10 @@ def build_record_args(
         args += ["--flush-interval", str(spec.flush_interval)]
     if spec.compression:
         args += ["--compression", spec.compression]
+    # the catalog names the board after its ``backend`` inventory row: without
+    # it the run is still recorded, but nothing answers "which board"
+    if spec.backend:
+        args += ["--backend", spec.backend]
     if db_url:
         args += ["--db-url", db_url]
     return args
@@ -158,6 +162,8 @@ def build_orchestrator_args(
         args += ["--device-profile", spec.device_profile]
     if spec.device_profile_dir:
         args += ["--device-profile-dir", spec.device_profile_dir]
+    if spec.backend:
+        args += ["--backend", spec.backend]
     args += ["--spead-dest-host", spec.spead_host]
     args += ["--spead-dest-port", str(spec.spead_port)]
     if not spec.upload_fpg:

@@ -68,6 +68,10 @@ class ObservationRequest(_FrozenModel):
     transport: Literal["udp", "unix"] = "udp"
     compression: str | None = None
     flush_interval: int | None = Field(default=None, ge=1)
+    #: catalog name of the board this observation drives (the plan's
+    #: ``[acquisition] device``): the recording client links the run to that
+    #: inventory row, so the file answers *which board* produced it
+    backend: str = ""
     skarab: SkarabConfig = Field(default_factory=SkarabConfig)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -183,6 +187,8 @@ class AcquisitionSpec(_FrozenModel):
     device_profile: str = ""
     #: where the profiles live on that machine (``launcher.profile_dir``)
     device_profile_dir: str = ""
+    #: catalog name of the board (``backend.name``); empty means "do not link"
+    backend: str = ""
     #: SPEAD destination: the host running the receiver and the port it binds
     spead_host: str = "127.0.0.1"
     spead_port: int = Field(default=9999, ge=0, le=65535)
@@ -224,6 +230,7 @@ def build_acquisition_spec(
         mode=request.mode,
         calibration_mode=request.calibration_mode,
         device_profile=request.skarab.profile,
+        backend=request.backend,
         spead_host=request.spead_host,
         spead_port=request.spead_port,
         upload_fpg=request.upload_fpg,

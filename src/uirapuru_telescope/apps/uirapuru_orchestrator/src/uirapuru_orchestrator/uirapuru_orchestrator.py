@@ -75,6 +75,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--db-url", help="Catalog database URL forwarded to uirapuru_record")
     parser.add_argument(
+        "--backend",
+        default="",
+        help=(
+            "Catalog inventory name of the board the recording used, forwarded "
+            "to uirapuru_record: the run is linked to that row, so the file "
+            "answers which board produced it"
+        ),
+    )
+    parser.add_argument(
         "--no-register",
         action="store_true",
         help="Do not register the run in the catalog",
@@ -172,6 +181,9 @@ def main(argv: list[str] | None = None) -> int:
         # script); the recorder records it on the run, so the file can answer
         # which artefacts produced it
         record_cmd += ["--mode", args.device_profile]
+    if args.backend:
+        # inventory row of the board, so the run also answers *which* board
+        record_cmd += ["--backend", args.backend]
 
     control_cmd = [
         args.acquire_python,

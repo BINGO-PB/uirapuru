@@ -122,6 +122,34 @@ def test_build_orchestrator_args_carries_the_device_profile_and_spead_destinatio
     assert "--no-upload" in args
 
 
+def test_build_orchestrator_args_carries_the_backend_of_the_board() -> None:
+    """The catalog names the board; the run has to reach that inventory row."""
+    request = ObservationRequest(name="o", backend="skarab_01")
+    spec = build_acquisition_spec(request, output_path="/tmp/o.hdf")
+    args = build_orchestrator_args(spec, python="py", metadata_path=Path("/tmp/o.metadata.json"))
+
+    assert "--backend" in args and "skarab_01" in args
+
+
+def test_build_record_args_carries_the_backend_of_the_board() -> None:
+    request = ObservationRequest(name="o", backend="skarab_01")
+    spec = build_acquisition_spec(request, output_path="/tmp/o.hdf")
+    args = build_record_args(spec, python="py", metadata_path=Path("/tmp/o.metadata.json"))
+
+    assert "--backend" in args and "skarab_01" in args
+
+
+def test_builders_omit_the_backend_when_the_request_has_none() -> None:
+    spec = build_acquisition_spec(ObservationRequest(name="o"), output_path="/tmp/o.hdf")
+    record = build_record_args(spec, python="py", metadata_path=Path("/tmp/o.metadata.json"))
+    orchestrator = build_orchestrator_args(
+        spec, python="py", metadata_path=Path("/tmp/o.metadata.json")
+    )
+
+    assert "--backend" not in record
+    assert "--backend" not in orchestrator
+
+
 def test_build_orchestrator_args_uploads_by_default() -> None:
     spec = build_acquisition_spec(
         ObservationRequest(name="o", skarab=SkarabConfig(profile="p")),

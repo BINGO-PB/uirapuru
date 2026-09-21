@@ -70,7 +70,8 @@ class Acquisition(_FrozenModel):
     #: name of the hardware profile YAML on the acquisition machine
     #: (``<device_profile>.config.yaml``, next to the field pipeline)
     device_profile: str = "uirapuru_decimation8_1k"
-    #: logical device name, used in metadata and logs
+    #: name of the board in the catalog inventory (``backend.name``) and in the
+    #: metadata/logs of the run
     device: str = "skarab_01"
     #: where the data comes from: the board emitting the INAF SPEAD stream, or
     #: the controller polling its BRAM registers
@@ -253,6 +254,9 @@ def build_observation_requests(plan: ObservationPlan) -> list[ObservationRequest
             upload_fpg=acquisition.upload_fpg,
             transport=acquisition.stream_transport,
             calibration_mode=obs.mode,
+            # the catalog names the board after the ``backend`` inventory row,
+            # which is what ``[acquisition] device`` identifies
+            backend=acquisition.device,
             skarab=SkarabConfig(profile=acquisition.device_profile),
             metadata=metadata,
         )
