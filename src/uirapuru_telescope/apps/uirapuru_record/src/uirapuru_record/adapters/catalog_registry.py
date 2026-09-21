@@ -35,6 +35,7 @@ from typing import Any
 from sqlalchemy.engine import make_url
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
 from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.application.paths import store_path
 from uirapuru_catalog.domain.enums import (
     PassKind,
     ProductKind,
@@ -302,6 +303,17 @@ class CatalogRunRegistrar:
             self._log.info(msg)
         return self._catalog.open_run(draft, force=force)
 
+    def recorded_run(self, *, name: str) -> RunInfo | None:
+        """The run already recorded under ``name``, or ``None``.
+
+        A missing row is not an error here: it is the normal answer for the
+        first session of a name.
+        """
+        try:
+            return self._catalog.get_run(name=name)
+        except UnknownRunError:
+            return None
+
     def start_pass(
         self,
         *,
@@ -334,19 +346,25 @@ class CatalogRunRegistrar:
         name: str,
         utc_end: datetime,
         products: Sequence[ProductDraft],
+        status: RunStatus | None = None,
         calibration_mode: str | None = None,
         force: bool = False,
     ) -> RunInfo:
-        """Close the run, registering (merging) the products of this recording."""
+        """Close the run, registering (merging) the products of this recording.
+
+        ``status=None`` closes a completed session; ``ABORTED`` records a
+        recording that landed no integration at all.
+        """
         run = self._catalog.close_run(
             name=name,
             utc_end=utc_end,
             products=products,
+            status=status or RunStatus.COMPLETED,
             calibration_mode=calibration_mode,
             force=force,
         )
         if self._log is not None:
-            msg = f"closed catalog run {name!r} with {len(products)} product(s)"
+            msg = f"closed catalog run {name!r} as {run.status} with {len(products)} product(s)"
             self._log.info(msg)
         return run
 
@@ -356,12 +374,14 @@ def sdhdf_product_draft(output: Path, *, sdhdf_class: str, host: str | None = No
 
     The hash is computed here — streaming, with the catalog's own helper —
     because a product without a content hash is not traceable, and the catalog
-    refuses one.
+    refuses one. The path is recorded relative to the repository root when the
+    file lives inside it, so the row keeps meaning the same thing in another
+    checkout of the same tree (see ``uirapuru_catalog.application.paths``).
     """
     return ProductDraft(
         kind=ProductKind.SDHDF,
         name=output.name,
-        path=str(output),
+        path=store_path(output),
         sha256=sha256_file(output),
         size_bytes=output.stat().st_size,
         host=host,

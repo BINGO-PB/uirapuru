@@ -60,7 +60,15 @@ class Orchestrator:
         return chain
 
     def run(self, duration: float | None = None, stop_event: Event | None = None) -> int:
-        """Start the chain and return the producer (control) exit code."""
+        """Start the chain and return the exit code of the run.
+
+        The producer (the controller) drives the run, so its status is the
+        chain's -- except that the recorder has the last word on one question
+        the producer cannot answer: whether anything was recorded at all. A
+        producer that exits cleanly while the recorder reports ``nothing
+        recorded`` (``uirapuru_record``'s own status 3) is a failed session, and
+        the chain says so instead of swallowing it.
+        """
         for name, cmd, ready_port in self._chain():
             if self.log is not None:
                 self.log.info("starting %s: %s", name, " ".join(cmd))
@@ -79,6 +87,7 @@ class Orchestrator:
                 return 1
 
         producer = next((proc for name, proc in self.processes if name != "record"), None)
+        recorder = next((proc for name, proc in self.processes if name == "record"), None)
         deadline = time.time() + duration if duration else None
         try:
             while True:
@@ -91,9 +100,10 @@ class Orchestrator:
                 time.sleep(0.2)
         finally:
             self.stop()
-        if producer is None or producer.returncode is None:
-            return 0
-        return producer.returncode
+        code = 0 if producer is None or producer.returncode is None else producer.returncode
+        if code == 0 and recorder is not None and recorder.returncode:
+            code = recorder.returncode
+        return code
 
     def stop(self) -> None:
         """Stop in reverse data-flow order: producer first, recorder last."""

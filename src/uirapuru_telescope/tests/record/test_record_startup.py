@@ -18,6 +18,8 @@ import json
 import signal
 from pathlib import Path
 
+import pytest
+
 import uirapuru_record.uirapuru_record as record
 
 
@@ -25,6 +27,14 @@ def _metadata(tmp_path: Path) -> Path:
     path = tmp_path / "metadata.json"
     path.write_text(json.dumps({"observation": {"OBSERVER": "operator"}}))
     return path
+
+
+def test_force_and_append_are_mutually_exclusive() -> None:
+    """Two ways of not refusing the file: asking for both is a contradiction."""
+    with pytest.raises(SystemExit):
+        record.build_parser().parse_args(  # type: ignore[attr-defined]
+            ["--output", "obs.hdf", "--metadata", "m.json", "--force", "--append"]
+        )
 
 
 def test_payload_products_default_to_the_whole_correlation_set() -> None:
@@ -66,7 +76,9 @@ def test_stop_handlers_exist_before_the_catalog_is_built(
         ]
     )
 
-    assert code == 0
+    # nothing arrived on the socket, so the recording is closed as aborted and
+    # the status says so -- the point here is only that the file exists at all
+    assert code == record.EXIT_NOTHING_RECORDED  # type: ignore[attr-defined]
     assert callable(seen["handler"]), (
         "SIGTERM was still in its default state when the catalog was built"
     )
@@ -99,5 +111,5 @@ def test_a_stop_during_startup_still_writes_the_file(tmp_path: Path, monkeypatch
         ]
     )
 
-    assert code == 0
+    assert code == record.EXIT_NOTHING_RECORDED  # type: ignore[attr-defined]
     assert (tmp_path / "obs.hdf").is_file(), "the stop during startup lost the recording"

@@ -10,6 +10,14 @@ registrar is provided — the run, its pass and its product are recorded in the
 telescope catalog (ADR-0011), the product carrying the SHA-256 of the file as
 written.
 
+A recording that landed **no integration** is closed ``aborted``, not
+``completed``: an empty file filed as a finished observation is a lie the
+catalog keeps (§ :func:`_run_status`). And a recording whose file is already
+recorded in the catalog is **refused** before anything is written: the file name
+is deterministic, so a second session would overwrite the very file whose hash
+the catalog froze. ``existing=EXISTING_APPEND`` adds to it, ``EXISTING_OVERWRITE``
+starts over -- both deliberate, both named on the command line.
+
 One frame is one integration, and it carries **every product** the receiver
 forwarded: the payload item ``0x1800`` holds four per channel (``xx``, ``yy``,
 ``re_xy``, ``im_xy``). The products are written on dimension 1 of ``data`` —
@@ -36,7 +44,7 @@ import numpy as np
 from bingo_sdhdf import factory as sdhdf_factory
 from bingo_sdhdf.application.history import HistoryRecorder
 from bingo_sdhdf.application.rows import coerce_value
-from uirapuru_catalog.domain.enums import PassKind, SourceKind, StreamTransport
+from uirapuru_catalog.domain.enums import PassKind, RunStatus, SourceKind, StreamTransport
 
 from uirapuru_record.adapters.catalog_registry import sdhdf_product_draft
 from uirapuru_record.ports.registrar import RunRegistrarPort
@@ -53,6 +61,15 @@ PAYLOAD_PRODUCTS: tuple[str, ...] = ("xx", "yy", "re_xy", "im_xy")
 #: dataset attribute that names the product axis of a data array (schema:
 #: "Product type, data array dimension 1")
 _PRODUCT_TYPE_ATTRIBUTE = "PRODUCT_TYPE"
+
+#: What the sink does when the output file is already there. ``refuse`` stops
+#: before touching a file the catalog has already recorded and hashed -- the file
+#: name is deterministic, so a second session would overwrite the very file the
+#: catalog froze; ``overwrite`` (``--force``) starts a new session over it
+#: deliberately; ``append`` keeps it and adds this pass to it.
+EXISTING_REFUSE = "refuse"
+EXISTING_OVERWRITE = "overwrite"
+EXISTING_APPEND = "append"
 
 #: observation modes that fill ``calibrator_data`` instead of ``astronomy_data``
 _CALIBRATION_LOADS = ("hot", "warm", "cold")
@@ -169,6 +186,17 @@ def _now_utc() -> str:
     return datetime.now(UTC).strftime(_UTC_FORMAT)
 
 
+def _run_status(frames: int) -> RunStatus:
+    """How a session that landed ``frames`` integrations ended.
+
+    The runbook's own success criterion is **frames > 0**, so an empty session
+    is a run that did not observe: closing it ``ABORTED`` is what keeps a
+    zero-frame recording from being filed as a completed observation, which is
+    how two such runs entered the catalog on 2026-09-21.
+    """
+    return RunStatus.COMPLETED if frames > 0 else RunStatus.ABORTED
+
+
 def _parse_dt(text: str) -> datetime:
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.tzinfo is not None:
@@ -195,6 +223,7 @@ class SdhdfRecordSink:
         beams: int = 1,
         bands: int = 1,
         products: Sequence[str] = PAYLOAD_PRODUCTS,
+        existing: str = EXISTING_REFUSE,
         registrar: RunRegistrarPort | None = None,
         observer: str | None = None,
         calibration_mode: str = "sky",
@@ -211,6 +240,7 @@ class SdhdfRecordSink:
         self._beams = beams
         self._bands = bands
         self._products = tuple(products)
+        self._existing = existing
         self._registrar = registrar
         self._observer = observer
         self._source = source
@@ -235,6 +265,19 @@ class SdhdfRecordSink:
         self._nproducts: int | None = None
         self._count_warning = False
         self._mismatch_warning = False
+        #: rows already in the file when this session adds to one (``--append``,
+        #: or a calibration pass on a session file): they are kept, not replaced
+        self._existing_rows = 0
+
+    @property
+    def _appending(self) -> bool:
+        """True when the session asks to add to the file that is already there."""
+        return self._existing == EXISTING_APPEND
+
+    @property
+    def _continuing(self) -> bool:
+        """True when this sink adds to a session file that already exists."""
+        return self._calibration or self._appending
 
     def add_frame(self, acc_n: int, timestamp: float, spectra: np.ndarray) -> None:
         """Accumulate one integration -- every product the frame carried.
@@ -326,6 +369,8 @@ class SdhdfRecordSink:
     def _history_description(self) -> str:
         """History line for a flush, naming the load when calibrating."""
         text = f"chunk {self._chunks}: {len(self._frames)} frames flushed"
+        if self._existing_rows:
+            text = f"{text} ({self._existing_rows} already in the file)"
         if self._calibration:
             return f"{text} (calibration load: {self._calibration_mode.upper()})"
         return text
@@ -358,7 +403,7 @@ class SdhdfRecordSink:
             document,
             _BAND_PARAMETERS_PATH,
             {
-                "NUMBER_OF_INTEGRATIONS": len(self._frames),
+                "NUMBER_OF_INTEGRATIONS": self._total_rows(),
                 "PARTIAL_NUMBER_OF_INTEGRATIONS": 0,
             },
         )
@@ -486,9 +531,14 @@ class SdhdfRecordSink:
             start = _now_utc()
         observation["UTC_START"] = start
         self._start = start
-        if self._calibration and self._output.is_file():
-            # the session file already exists (created by the sky pass): the
-            # calibration pass only appends its calibrator data to it
+        if self._output.is_file():
+            self._guard_existing_file()
+        if self._continuing and self._output.is_file():
+            # the session file already exists: this pass only adds to it. An
+            # explicit append keeps the integrations already written (a
+            # calibration pass writes into its own dataset, which a fresh file
+            # leaves empty), and the rows that are there stay
+            self._existing_rows = self._rows_in_file() if self._appending else 0
             self._initialized = True
             return
         observation["CALIBRATION_MODE"] = "ON" if self._calibration else "OFF"
@@ -500,6 +550,56 @@ class SdhdfRecordSink:
             compression=self._compression,
         )
         self._initialized = True
+
+    def _guard_existing_file(self) -> None:
+        """Refuse to quietly overwrite a file the catalog already recorded.
+
+        The SDHDF path is deterministic and the run name comes from it, so a
+        second session would rewrite the file whose hash the catalog froze --
+        and ``verify`` would then report a mismatch only the operator could
+        explain. A file that is *not* a closed, recorded run (an interrupted
+        session) is still fair game: that one is resumed, not overwritten.
+        """
+        recorded = self._recorded_run()
+        if recorded is None or recorded.utc_end is None:
+            return
+        if self._continuing or self._existing == EXISTING_OVERWRITE:
+            # adding to the file, or starting over deliberately: both were asked
+            # for by name
+            return
+        digest = recorded.sdhdf_sha256 or "not recorded"
+        message = (
+            f"{self._output} is the file of the recorded run {recorded.name!r} "
+            f"(sdhdf sha256 {digest}): overwriting it would break the catalog's "
+            "evidence. Use --append to add this pass to it, --force to start a "
+            "new session over it, or write to another name"
+        )
+        raise FileExistsError(message)
+
+    def _recorded_run(self):
+        """The catalog's row for the run this file belongs to, if any."""
+        if self._registrar is None:
+            return None
+        return self._registrar.recorded_run(name=self._output.stem)
+
+    def _rows_in_file(self) -> int:
+        """Integrations a previous pass already wrote into the file.
+
+        The data arrays of a fresh file carry the engine's template row (one row
+        of zeros, whatever the band really is), so the shape of the dataset is
+        not the answer: what a previous pass wrote is the count the writer
+        itself maintains in ``band_parameters.NUMBER_OF_INTEGRATIONS``.
+        """
+        if not self._output.is_file():
+            return 0
+        document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
+        node = document.find(_BAND_PARAMETERS_PATH)
+        if node is None:
+            return 0
+        rows = np.asarray(node.data)
+        if rows.size == 0 or "NUMBER_OF_INTEGRATIONS" not in rows.dtype.names:
+            return 0
+        return max(0, int(rows["NUMBER_OF_INTEGRATIONS"][0]))
 
     def _load_metadata(self) -> dict[str, object]:
         """The observation metadata, read once and kept for the band's grid."""
@@ -516,17 +616,22 @@ class SdhdfRecordSink:
         """Write the accumulated frames onto the data and frequency arrays.
 
         Dimension 1 of ``data`` is the product axis (the schema's
-        ``PRODUCT_TYPE``), so every frame lands as ``waterfall[i, :, :, 0]``.
+        ``PRODUCT_TYPE``), so every frame lands as ``waterfall[i, :, :, 0]``. A
+        session that is *added to* a file keeps the rows already written there:
+        the new integrations are appended after them, never over them.
         """
+        data_node = document.find(self._data_path)
+        first = self._existing_rows
         n = len(self._frames)
         n_products = self._nproducts or 1
-        waterfall = np.zeros((n, n_products, self._nchannels, 1), dtype="<f4")
+        waterfall = np.zeros((first + n, n_products, self._nchannels, 1), dtype="<f4")
+        if first:
+            self._copy_existing_rows(waterfall, data_node)
         for index, (_acc, _ts, spectra) in enumerate(self._frames):
             rows = min(spectra.shape[0], n_products)
             columns = min(spectra.shape[1], self._nchannels)
-            waterfall[index, :rows, :columns, 0] = spectra[:rows, :columns]
+            waterfall[first + index, :rows, :columns, 0] = spectra[:rows, :columns]
 
-        data_node = document.find(self._data_path)
         data_node.data = waterfall
         data_node.shape = tuple(waterfall.shape)
         self._name_products(data_node, n_products)
@@ -535,6 +640,26 @@ class SdhdfRecordSink:
         freq_arr = self._frequency_axis().reshape(1, self._nchannels)
         freq_node.data = freq_arr
         freq_node.shape = tuple(freq_arr.shape)
+
+    def _copy_existing_rows(self, waterfall: np.ndarray, data_node) -> None:
+        """Carry the rows already in the file into the array being written.
+
+        The array being replaced may be wider or narrower than this session's
+        (another channel count, another product count): what fits is copied
+        dimension by dimension, and nothing is invented for what does not.
+        """
+        existing = np.asarray(data_node.data)
+        if existing.ndim != waterfall.ndim:
+            return
+        limits = [
+            min(waterfall.shape[axis], existing.shape[axis]) for axis in range(waterfall.ndim)
+        ]
+        slice_ = tuple(slice(0, limit) for limit in limits)
+        waterfall[slice_] = existing[slice_]
+
+    def _total_rows(self) -> int:
+        """Integrations in the file as this session leaves it."""
+        return self._existing_rows + len(self._frames)
 
     def _name_products(self, data_node, n_products: int) -> None:
         """Name the product axis in the dataset's own ``PRODUCT_TYPE`` attribute.
@@ -556,10 +681,11 @@ class SdhdfRecordSink:
         if self._registrar is None:
             return False, None
         run_name = self._output.stem
-        # one session == one SDHDF file: a calibration pass appends to the file
-        # the sky pass registered, so the run is re-opened and re-closed with
-        # ``force`` — explicitly, and the products merge instead of duplicating.
-        force = self._calibration
+        # one session == one SDHDF file: a calibration pass -- or a session
+        # explicitly added to an existing file -- appends to the file the first
+        # pass registered, so the run is re-opened and re-closed with ``force``:
+        # explicitly, and the products merge instead of duplicating.
+        force = self._continuing or self._existing == EXISTING_OVERWRITE
         started, ended = _parse_dt(start), _parse_dt(end)
         self._registrar.start_run(
             name=run_name,
@@ -591,7 +717,20 @@ class SdhdfRecordSink:
             name=run_name,
             utc_end=ended,
             products=[product],
+            status=self._run_status(),
             calibration_mode=self._calibration_mode,
             force=force,
         )
         return True, run.id
+
+    def _run_status(self) -> RunStatus:
+        """The status this recording closes its run with.
+
+        A recording that is *added to* an existing session never downgrades the
+        run: the run's outcome is the session's, and an excursion that landed
+        nothing is described by its own pass, not by flipping the session to
+        aborted.
+        """
+        if self._continuing:
+            return RunStatus.COMPLETED
+        return _run_status(len(self._frames))

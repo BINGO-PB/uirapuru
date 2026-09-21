@@ -23,7 +23,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, keeps the import path light
-    from uirapuru_catalog.domain.enums import PassKind, SourceKind, StreamTransport
+    from uirapuru_catalog.domain.enums import (
+        PassKind,
+        RunStatus,
+        SourceKind,
+        StreamTransport,
+    )
     from uirapuru_catalog.domain.models import PassInfo, ProductDraft, RunInfo
 
 
@@ -44,6 +49,15 @@ class RunRegistrarPort(Protocol):
 
         ``force`` allows updating a run that is already closed (the calibration
         append case); without it a closed run is refused.
+        """
+        ...
+
+    def recorded_run(self, *, name: str) -> RunInfo | None:
+        """The run already recorded under ``name``, or ``None``.
+
+        The recorder asks this before it writes: the SDHDF path is deterministic
+        (one file is one run), so a second session with the same name would
+        overwrite the very file the catalog froze and hashed.
         """
         ...
 
@@ -68,8 +82,15 @@ class RunRegistrarPort(Protocol):
         name: str,
         utc_end: datetime,
         products: Sequence[ProductDraft],
+        status: RunStatus | None = None,
         calibration_mode: str | None = None,
         force: bool = False,
     ) -> RunInfo:
-        """Close the run and register its products (merged, never dropped)."""
+        """Close the run and register its products (merged, never dropped).
+
+        ``status`` is how the recording ended. ``None`` means a completed
+        session; ``ABORTED`` is what a session that landed no data gets, because
+        the runbook's own success criterion is at least one integration — a run
+        that claims ``completed`` with an empty file is a lie the catalog keeps.
+        """
         ...

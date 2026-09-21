@@ -19,7 +19,7 @@ import pytest
 from bingo_sdhdf import factory as sdhdf_factory
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
 from uirapuru_catalog.application.hashing import sha256_file, sha256_text
-from uirapuru_catalog.domain.enums import PassKind
+from uirapuru_catalog.domain.enums import PassKind, RunStatus
 from uirapuru_catalog.domain.models import (
     BackendModeDraft,
     ControlSoftwareDraft,
@@ -31,7 +31,11 @@ from uirapuru_record.adapters.catalog_registry import (
     CatalogRunRegistrar,
     CatalogSettings,
 )
-from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
+from uirapuru_record.adapters.sdhdf_writer import (
+    EXISTING_APPEND,
+    EXISTING_OVERWRITE,
+    SdhdfRecordSink,
+)
 
 
 def test_sink_writes_valid_sdhdf_and_registers(
@@ -59,6 +63,7 @@ def test_sink_writes_valid_sdhdf_and_registers(
 
     run = catalog.get_run(name="obs")
     assert run.id == result.run_id
+    assert run.status is RunStatus.COMPLETED
     assert run.utc_end is not None
     assert run.sdhdf_path == str(output)
     assert run.sdhdf_sha256 == sha256_file(output)
@@ -69,6 +74,123 @@ def test_sink_writes_valid_sdhdf_and_registers(
     assert products[0].sdhdf_class == "astronomy_data"
     passes = catalog.list_passes(run_name="obs")
     assert [(item.ordinal, item.kind) for item in passes] == [(1, PassKind.SKY)]
+
+
+def test_sink_closes_an_empty_session_as_aborted(
+    tmp_path: Path,
+    metadata_file: Path,
+    registrar: CatalogRunRegistrar,
+    catalog: SqlCatalog,
+) -> None:
+    """A recording that landed no integration is not a completed observation.
+
+    The runbook's success criterion is frames > 0; two zero-frame sessions were
+    filed as ``completed`` on 2026-09-21 because nothing checked it.
+    """
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=64, registrar=registrar)
+
+    result = sink.close()
+
+    assert result.frames == 0
+    assert result.valid is True
+    assert result.registered is True
+    assert catalog.get_run(name="obs").status is RunStatus.ABORTED
+    assert output.is_file()  # the file is real: it is the run's record
+
+
+def test_sink_refuses_to_overwrite_a_recorded_file(
+    tmp_path: Path,
+    metadata_file: Path,
+    registrar: CatalogRunRegistrar,
+    catalog: SqlCatalog,
+) -> None:
+    """One file is one run: the catalog froze its hash, so a second session asks.
+
+    The SDHDF path is deterministic, so a re-run used to overwrite the file whose
+    hash the catalog had recorded -- and ``verify`` then reported a mismatch only
+    the operator could explain.
+    """
+    output = tmp_path / "obs.hdf"
+    first = SdhdfRecordSink(output, metadata_file, nchannels=64, registrar=registrar)
+    for index in range(2):
+        first.add_frame(index, float(index), np.ones(64, dtype="<f4"))
+    assert first.close().valid is True
+    recorded = catalog.get_run(name="obs")
+    digest = sha256_file(output)
+
+    second = SdhdfRecordSink(output, metadata_file, nchannels=64, registrar=registrar)
+    second.add_frame(0, 9.0, np.zeros(64, dtype="<f4"))
+    with pytest.raises(FileExistsError) as refusal:
+        second.close()
+
+    assert "recorded run" in str(refusal.value)
+    assert sha256_file(output) == digest  # nothing was written
+    assert catalog.get_run(name="obs").sdhdf_sha256 == recorded.sdhdf_sha256
+
+
+def test_a_deliberate_overwrite_starts_a_new_session(
+    tmp_path: Path,
+    metadata_file: Path,
+    registrar: CatalogRunRegistrar,
+    catalog: SqlCatalog,
+) -> None:
+    """``--force`` means the operator knows: the file is replaced and re-hashed."""
+    output = tmp_path / "obs.hdf"
+    first = SdhdfRecordSink(output, metadata_file, nchannels=64, registrar=registrar)
+    for index in range(2):
+        first.add_frame(index, float(index), np.ones(64, dtype="<f4"))
+    assert first.close().valid is True
+
+    second = SdhdfRecordSink(
+        output,
+        metadata_file,
+        nchannels=64,
+        registrar=registrar,
+        existing=EXISTING_OVERWRITE,
+    )
+    second.add_frame(0, 9.0, np.zeros(64, dtype="<f4"))
+    assert second.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    node = document.find("beam_0/band_0/astronomy_data/data")
+    assert node.shape == (1, 1, 64, 1)  # the first session's rows are gone
+    assert catalog.get_run(name="obs").sdhdf_sha256 == sha256_file(output)
+
+
+def test_an_append_keeps_the_integrations_already_in_the_file(
+    tmp_path: Path,
+    metadata_file: Path,
+    registrar: CatalogRunRegistrar,
+    catalog: SqlCatalog,
+) -> None:
+    """``--append`` adds a pass to the same file, it does not restart it."""
+    output = tmp_path / "obs.hdf"
+    first = SdhdfRecordSink(output, metadata_file, nchannels=64, registrar=registrar)
+    for index in range(3):
+        first.add_frame(index, float(index), np.ones(64, dtype="<f4"))
+    assert first.close().valid is True
+
+    second = SdhdfRecordSink(
+        output,
+        metadata_file,
+        nchannels=64,
+        registrar=registrar,
+        existing=EXISTING_APPEND,
+    )
+    second.add_frame(0, 9.0, np.zeros(64, dtype="<f4"))
+    assert second.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    node = document.find("beam_0/band_0/astronomy_data/data")
+    assert node.shape == (4, 1, 64, 1)
+    values = np.asarray(node.data)[:, 0, 0, 0]
+    np.testing.assert_allclose(values[:3], 1.0)  # the first session, kept
+    assert values[3] == 0.0  # the integration this pass added
+
+    band = np.asarray(document.find("beam_0/metadata/band_parameters").data)[0]
+    assert int(band["NUMBER_OF_INTEGRATIONS"]) == 4
+    assert catalog.get_run(name="obs").sdhdf_sha256 == sha256_file(output)
 
 
 def test_sink_without_registrar(tmp_path: Path, metadata_file: Path) -> None:

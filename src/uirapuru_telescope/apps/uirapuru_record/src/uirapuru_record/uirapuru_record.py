@@ -11,6 +11,13 @@ SDHDF file on disk. On close it also records the run, its pass and the file
 The catalog target follows the catalog's own precedence: ``--db-url``, then
 ``UIRAPURU_CATALOG_DB_URL``, then a local ``catalog.db``.
 
+A session that lands **no integration** closes its run ``aborted`` and exits
+with ``3`` (``EXIT_NOTHING_RECORDED``): the runbook's success criterion is
+frames > 0, and a wrapper has to be able to tell "the board sent nothing" from a
+crash. A session whose file is already recorded exits ``4``
+(``EXIT_FILE_RECORDED``) unless the operator says what they mean with
+``--append`` (add this pass to it) or ``--force`` (start over).
+
 Usage:
     python uirapuru_record.py --bind-port 9000 --output obs.hdf \
         --metadata observation_metadata.json --duration 10
@@ -38,13 +45,30 @@ from uirapuru_record.adapters.catalog_registry import (
     CatalogRunRegistrar,
     CatalogSettings,
 )
-from uirapuru_record.adapters.sdhdf_writer import PAYLOAD_PRODUCTS, SdhdfRecordSink
+from uirapuru_record.adapters.sdhdf_writer import (
+    EXISTING_APPEND,
+    EXISTING_OVERWRITE,
+    EXISTING_REFUSE,
+    PAYLOAD_PRODUCTS,
+    SdhdfRecordSink,
+)
 from uirapuru_record.adapters.udp_receiver import UdpStreamReceiver
 from uirapuru_record.adapters.unix_receiver import UnixStreamReceiver
 from uirapuru_record.application.record import record_stream
 from uirapuru_record.config import load_config, merge_sections
 from uirapuru_record.ports.receiver import StreamReceiverPort
 from uirapuru_record.ports.registrar import RunRegistrarPort
+
+#: Exit status of a recording that produced no integration at all. Distinct from
+#: a crash (1) and from argparse's usage error (2), so a wrapper -- the
+#: orchestrator, a field script -- can tell "the board sent nothing" from "the
+#: process broke".
+EXIT_NOTHING_RECORDED = 3
+
+#: Exit status of a recording refused because the file it would write is already
+#: recorded (and hashed) in the catalog: the operator has to say what they mean
+#: with ``--append``/``--force``, or write to another name.
+EXIT_FILE_RECORDED = 4
 
 DEFAULTS = {
     "record": {
@@ -56,6 +80,7 @@ DEFAULTS = {
         "beams": 1,
         "bands": 1,
         "payload_products": "all",
+        "existing": EXISTING_REFUSE,
         "observer": None,
         "calibration_mode": "sky",
         "source": None,
@@ -141,6 +166,24 @@ def build_parser() -> argparse.ArgumentParser:
             "records the axis without naming it"
         ),
     )
+    overwrite = parser.add_mutually_exclusive_group()
+    overwrite.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Overwrite the file of a run that is already recorded (deliberately): "
+            "without it the recorder refuses, because the catalog froze that "
+            "file's hash"
+        ),
+    )
+    overwrite.add_argument(
+        "--append",
+        action="store_true",
+        help=(
+            "Add this pass to the file that is already there instead of refusing "
+            "(the integrations already in it are kept)"
+        ),
+    )
     parser.add_argument("--observer", help="Observer name (default: OS user)")
     parser.add_argument(
         "--calibration-mode",
@@ -208,6 +251,10 @@ def main(argv: list[str] | None = None) -> int:
         file_cfg = load_config(args.config)
 
     cli_values: dict[str, object] = {}
+    if args.append:
+        cli_values["existing"] = EXISTING_APPEND
+    elif args.force:
+        cli_values["existing"] = EXISTING_OVERWRITE
     for name in (
         "bind_host",
         "bind_port",
@@ -271,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         beams=int(cfg.get("beams") or 1),
         bands=int(cfg.get("bands") or 1),
         products=_parse_products(cfg.get("payload_products")),
+        existing=str(cfg.get("existing") or EXISTING_REFUSE),
         registrar=registrar,
         observer=observer,
         calibration_mode=str(cfg.get("calibration_mode") or "sky"),
@@ -285,16 +333,22 @@ def main(argv: list[str] | None = None) -> int:
     # the unix transport addresses the controller by socket path
     bind_host = str(cfg.get("unix_socket") or cfg.get("bind_host") or "127.0.0.1")
     bind_port = 0 if cfg.get("transport") == "unix" else int(cfg.get("bind_port") or 9000)
-    result = record_stream(
-        receiver,
-        sink,
-        host=bind_host,
-        port=bind_port,
-        buffer_size=int(cfg.get("buffer_size") or (1 << 26)),
-        duration=float(cfg.get("duration") or 0.0) or None,
-        stop_event=stop_event,
-        log=log,
-    )
+    try:
+        result = record_stream(
+            receiver,
+            sink,
+            host=bind_host,
+            port=bind_port,
+            buffer_size=int(cfg.get("buffer_size") or (1 << 26)),
+            duration=float(cfg.get("duration") or 0.0) or None,
+            stop_event=stop_event,
+            log=log,
+        )
+    except FileExistsError as exc:
+        # the file belongs to a run the catalog already recorded: nothing was
+        # written, and the operator has to choose what they meant
+        print(f"refusing to record over a recorded file: {exc}", file=sys.stderr)
+        return EXIT_FILE_RECORDED
     print(f"recorded {result.frames} frames -> {args.output}")
     print(f"catalog: {catalog_note}")
     if result.registration_error is not None:
@@ -309,6 +363,15 @@ def main(argv: list[str] | None = None) -> int:
             "'uirapuru-catalog run open/close' or retry",
             file=sys.stderr,
         )
+    if result.frames == 0:
+        # nothing reached the recorder: the run is closed ABORTED (see the sink)
+        # and the exit status is the only thing a wrapper can act on
+        print(
+            "recorded 0 frames: no integration arrived, the run is closed "
+            "aborted -- check the stream and the socket buffer",
+            file=sys.stderr,
+        )
+        return EXIT_NOTHING_RECORDED
     return 0
 
 
