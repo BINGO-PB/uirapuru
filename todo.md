@@ -152,9 +152,20 @@ registers:
       registrado como produto, mas o run não finge sucesso —, o recorder sai com o status
       **3** e o aviso vai para o stderr: um wrapper distingue isso de um crash (1) ou de um
       erro de uso (2). Coberto por teste (run vazio e run normal)
-- [ ] Ruído no log: as mensagens de heap incompleto vêm do próprio `spead2` e inundam o log
-      do controle (89 mil linhas / 9,7 MB numa sessão de 30 s); disciplinar o nível de log
-      do receptor
+- [x] Ruído no log do receptor — **já resolvido** quando o item foi pego, pela reescrita do
+      receptor: `receiver/spead_packets.py` lê os datagramas com `socket.recv` + `HeapAssembler`
+      e o `spead2` saiu do caminho de recepção (o docstring do módulo diz por quê: todo heap é
+      "incompleto" para o `spead2`, e o payload de um heap incompleto não é alcançável pela API
+      dele). Verificado em 2026-09-21: não existe mais nenhum produtor da mensagem
+      `dropped incomplete heap …` no repositório, e os únicos logs de `receiver/` são o aviso de
+      buffer na abertura, uma linha de abertura e a linha de estatísticas a cada 5 s — ~360
+      linhas numa série de 30 min. As 89 mil linhas / 9,7 MB eram do receptor via `spead2`, com
+      o buffer do socket cortado (ver o item do buffer acima)
+- [ ] Cadência das estatísticas do receptor: `--stats-interval` existe na CLI do
+      `uirapuru-acquire`, mas o orquestrador não o repassa e o plano não tem onde declará-lo,
+      então toda sessão fica nos 5 s fixos (≈360 linhas numa série de 30 min). Dar ao operador
+      esse controle — um campo em `[control]` do plano — é o que falta para uma série longa
+      poder ser mais silenciosa
 - [ ] `acc_len`: o YAML traz `366210`, o que dá um *dump* a cada ~98 s (a sessão não vê
       pacotes); o valor validado é `100`. A sessão já força `SESSION_ACC_LEN=100` e
       `settle_s=2.0` — decidir o valor definitivo do YAML
