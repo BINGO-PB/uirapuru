@@ -148,6 +148,46 @@ script de controle e o perfil de execução.
   não implementada. Até lá o perfil entra no catálogo como artefato do modo, com
   hash conferido por `verify`.
 
+## Observação em partes: céu, depois a calibração
+
+Uma calibração `hot`/`cold` **não** é obtida ao mesmo tempo que o céu: entre as
+partes alguém mexe no receptor. As duas partes cabem no **mesmo** run e no mesmo
+SDHDF, e quem diz que a observação ainda não terminou é o próprio run — que fica
+`running`, e não `completed`, entre elas.
+
+```bash
+# 1. o céu (o recorder direto): a observação NÃO termina aqui
+uirapuru_record --bind-port 8512 \
+    --output observations/first_run/products/obs.hdf \
+    --metadata observations/first_run/observation_metadata.json \
+    --calibration-mode sky --leave-open --db-url "$UIRAPURU_CATALOG_DB_URL"
+
+#    (operações manuais: pôr a carga hot no lugar do céu)
+
+# 2. a calibração, no MESMO arquivo e no mesmo run; agora ele fecha
+uirapuru_record --bind-port 8512 \
+    --output observations/first_run/products/obs.hdf \
+    --metadata observations/first_run/observation_metadata.json \
+    --calibration-mode hot --db-url "$UIRAPURU_CATALOG_DB_URL"
+```
+
+Por que isso importa: o caminho do SDHDF é determinístico, então a segunda parte
+acrescenta ao arquivo da primeira. Com o run fechado, o catálogo afirmaria
+`completed` sobre uma observação que continua, e a calibração só entraria
+forçando (`--append`/`--force`). Com o run aberto, o estado entre as partes diz a
+verdade e a parte seguinte entra sem força.
+
+O que `--leave-open` grava mesmo assim: o **produto** (o arquivo e o seu sha256) e
+as colunas de cache do run. O que fica de fora é o **desfecho** — `utc_end`,
+`t_exptime` e o `status` —, que só existem quando a observação termina
+([ADR-0011 §17](../../docs/adr/0011-catalog-data-model.md)).
+
+**Ainda não pelo caminho do plano.** `uirapuru_control skarab session` não repassa
+`--leave-open` (nem `--append`) ao recorder: quem encaminha os argumentos de
+gravação é o orquestrador, e esse repasse é o que falta para a observação em
+partes caber num plano. O **manifesto de partes** com `--resume` continua não
+existindo: hoje cada parte é uma execução dirigida à mão.
+
 ## Ordem dos canais nos produtos (2026-09-21)
 
 O desenho **não** entrega os canais em ordem crescente de frequência: no array

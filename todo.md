@@ -326,12 +326,16 @@ help
       já estão nele ficam, e a contagem do band passa a somá-las) e `--force` começa de novo por cima,
       ambos deliberados e mutuamente exclusivos. É a outra face do item da observação aberta
       (abaixo): um recusa a sobrescrita, o outro abre o caminho de acrescentar
-- [ ] Observação explicitamente **aberta**: manter o run aberto entre execuções e acrescentar passes ao
-      mesmo SDHDF (uma calibração hot/cold não é obtida ao mesmo tempo que o céu). O modelo do catálogo
-      já prevê `run_pass` como série e o *append* forçado (ADR-0011 §14); falta o caminho de uso —
-      inclui um **manifesto de observação composto por partes** que param e podem ser continuadas com
-      `--resume` (arquivo e registro gravados **sem** fechar o run), que é o caso de uma observação de
-      céu seguida de uma calibração hot/cold com operações manuais no meio
+- [~] Observação explicitamente **aberta**: manter o run aberto entre execuções e acrescentar passes ao
+      mesmo SDHDF (uma calibração hot/cold não é obtida ao mesmo tempo que o céu). **Metade feita em
+      2026-09-21**: `close_run` ganhou `leave_open` (porta e adaptador SQL do catálogo) e o recorder
+      ganhou `--leave-open` — o produto e o sha256 do arquivo ficam registrados e o run **continua
+      `running`**, com `utc_end`/`t_exptime` limpos, de modo que o estado entre as partes diz a verdade
+      e a parte seguinte entra sem `--append`/`--force` (o `SdhdfRecordSink` já lia `utc_end is None`
+      para distinguir o arquivo *retomado* do *sobrescrito*). Testes nos dois lados e a decisão no
+      ADR-0011 §17; o uso em `observations/first_run/README.md`. **Falta o caminho de uso completo**: o
+      manifesto de observação composto por partes e o `--resume` que o retoma depois de uma parada, que
+      é o que dispensa dirigir cada parte à mão
 - [x] Docs: esclarecer **quem spawna o cliente SPEAD** e o vocabulário das camadas —
       `uirapuru_acquire` é um pacote com `skarab/` (py2.7, fala com a placa) e `receiver/`
       (py3, cliente SPEAD, spawnado pelo orquestrador via launcher); `docs/api/index.md`

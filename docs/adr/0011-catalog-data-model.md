@@ -795,3 +795,38 @@ from the control plane. The catalog side is complete and the contracts are
 unchanged, so the recorder can start recording the environment and the session
 report in a later step without a schema move — the deliberate silence is the
 same one §14 ended, and it is the only reason this phase is shippable now.
+
+## 17. An observation can stay open between sessions (2026-09-21)
+
+A `hot`/`cold` calibration is not taken at the same time as the sky: the receiver
+is touched between the parts, and no single recording covers the observation. §14
+already let a calibration *append* to the session file, but only by re-opening a
+run that the sky pass had closed — so between the parts the catalog said
+`completed` about an observation that was still going, and the next session got
+in through the explicit `--append`/`force` and nothing else.
+
+`close_run` gained `leave_open`, and `uirapuru-record` gained ``--leave-open``:
+
+| It does | It does not |
+|---|---|
+| record the products (merged) and the file hash of the part that stopped | close the run: it stays `running`, with `utc_end`/`t_exptime` **cleared** so no reader picks up a stale end |
+| leave the run open for the next part to append its pass | move the session start, which belongs to the first pass |
+| keep the `sdhdf_*` cache columns following the file | touch `calibration_mode`: each part carries its kind on its own pass |
+
+Decisions worth keeping:
+
+- **The state between the parts is a fact, not a placeholder.** `SdhdfRecordSink._guard_existing_file`
+  already reads `utc_end is None` to tell the file that is *resumed* from the one
+  that would be *overwritten* — so the open run is what lets the second part in
+  without an explicit `--append`, and a run that claims `completed` too early is
+  not merely impolite but blocking.
+- **The file hash is evidence the moment the file exists.** Leaving the run open
+  still registers the product and the cache columns: what is withheld is the
+  *outcome*, never the traceability.
+- **The catalog is type-checked by CI, the recorder is not.**
+  (`.github/workflows/ci.yml` covers `uirapuru_control`, the `uirapuru_acquire`
+  receiver and `uirapuru_acquire.py`.) The port's contract is held by
+  `tests/record/`, which is why `leave_open` ships with a test on each side.
+- **The parts are still driven by hand.** A manifest of parts that stops and
+  resumes with `--resume` is the next step; this section is only what the parts
+  need from the catalog and the file.
