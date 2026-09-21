@@ -1,0 +1,58 @@
+{
+  "name": "first_run_01",
+  "utc_start": "2026-09-21T00:00:00Z",
+  "duration_s": 30.0,
+  "nchannels": 1024,
+  "acc_len": 100,
+  "mode": "spead",
+  "transport": "udp",
+  "flush_interval": 100,
+  "compression": null,
+  "skarab": {
+    "fpg": "first_run_dec8_1k.fpg",
+    "registers": {
+      "acc_len": 100,
+      "fft_shift": 1023,
+      "shift": 0
+    }
+  },
+  "metadata": {
+    "project": {
+      "REAL_USER": "Luciano Barosi",
+      "PROJECT_NAME": "Uirapuru First Light",
+      "PROJECT_PI": "BINGO Collaboration"
+    },
+    "observation": {
+      "OBSERVER": "lbarosi",
+      "OBSERVATION_TYPE": "DRIFT-SCAN",
+      "INSTRUMENT": "UIRAPURU",
+      "RECEIVER": "UIRAPURU_REC_01",
+      "TELESCOPE": "UIRAPURU",
+      "PROJECT_ID": "BS-001",
+      "NUMBER_OF_BEAMS": 1,
+      "UTC_START": "2026-09-21T00:00:00Z"
+    },
+    "instrument": {
+      "NAME": "backend-01",
+      "MODEL": "Skarab",
+      "CONNECTION_TYPE": "40GbE",
+      "BITSTREAM_NAME": "first_run_dec8_1k.fpg"
+    },
+    "receiver": {
+      "RECEIVER_NAME": "UIRAPURU_REC_01",
+      "DIAGRAM_FILE": "UIRAPURU_REC_01.png"
+    },
+    "telescope": {
+      "TELESCOPE_TYPE": "transit"
+    },
+    "beam": {
+      "LABEL": "beam_0",
+      "ALT": 0.0,
+      "AZ": 0.0
+    },
+    "band": {
+      "LABEL": "band_0",
+      "NUMBER_OF_CHANNELS": 1024
+    }
+  }
+}

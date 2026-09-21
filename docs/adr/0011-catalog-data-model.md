@@ -515,6 +515,7 @@ resolvable element, `pol_states` from `POLARISATION_TYPE`, `calib_level`
 | `pipelines/python/<script>.py` | `control_software` (+ `product(kind='script')`) |
 | `pipelines/yaml/<design>.config.yaml` | `config_profile` |
 | `[acquisition] device_profile` (TOML) | `backend_mode.name` |
+| `[acquisition] device` (TOML) | `backend.name` (the board the run used) |
 | `[acquisition] source/stream_transport/spead_host/port` | `run_pass.source`, `run_pass.stream_transport`, `runtime_snapshot.resolved` |
 | `[[observations]]` series (TOML) | `run_pass` (+ `procedure`-less `session_run.n_passes`) |
 | `[[observations.channels]]`, `mezzanine` | `runtime_snapshot.resolved` (+ `session_run` ObsCore `em_min/em_max`) |
@@ -664,6 +665,14 @@ Delivered on top of §14 in three commits:
 | `5171f34` | `antenna`, `feed`, `receiver`, `backend`, `host` — `catalog add …`, `catalog inventory`, Alembic `0002_f2` |
 | `60d5b5c` | `firmware_image`, `register_map`, `control_software`, `config_profile`, `backend_mode`, `backend_mode_profile` — the importer, `catalog import …`, `add mode`, `artefacts`, `modes`, Alembic `0003_f2` |
 | the F2c commit | the run ↔ mode link (`session_run.backend_id`/`mode_id`), the recorder wiring (`--backend`, `--mode` resolved from the plan's `device_profile`) and `verify` checking the artefacts a mode declares |
+
+One half of that wiring was missing until the `first_run` MVP exercised it: the
+recorder resolved `--backend` by name, but nothing in the chain forwarded it, so
+the run reached `backend_mode` and never `backend` — a silent hole, because a
+name that is never sent cannot be missed in the database. `[acquisition] device`
+is now carried through `ObservationRequest`/`AcquisitionSpec` to the recorder
+(`75748c2`). The plan snapshot (`observation_request`) still enters only through
+`catalog run open --plan`, and `runtime_snapshot` is phase **F3**.
 
 Decisions worth keeping, in the order they mattered:
 

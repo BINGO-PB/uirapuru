@@ -56,7 +56,18 @@ uv run uirapuru_control run --plan examples/observation.toml --dry-run
 ```
 
 The acquisition chain can be exercised end to end with a simulated board
-(`uirapuru-acquire --simulate`), which is how the tests cover the path.
+(`uirapuru-acquire --simulate`), which is how the tests cover the path. The
+first run of the whole stack — plan, board, SPEAD, SDHDF and the catalog rows —
+is the
+[`first_run` runbook](https://github.com/BINGO-PB/uirapuru/blob/main/observations/first_run/README.md):
+
+```bash
+uv run uirapuru_control skarab session \
+    --plan ../../observations/first_run/observation.toml --simulate
+```
+
+`session` needs the catalog (the recording is registered by default); the
+runbook bootstraps the database and registers the board and the mode first.
 
 ```bash
 cd src/uirapuru_catalog

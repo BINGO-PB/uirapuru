@@ -24,13 +24,16 @@ uirapuru-catalog --help
 | Group | Commands | What |
 |---|---|---|
 | `db` | `init`, `status`, `upgrade` | schema lifecycle: provision, inspect, apply the Alembic migrations |
-| `add` | `site`, `facility`, `project`, `person`, `account` | the inventory: who, where and under which project an observation happens |
-| `run` | `open`, `pass`, `close`, `show` | the lifecycle of an execution; the plan is stored as a **hashed snapshot**, not as a path |
-| — | `runs`, `products` | listings |
-| — | `verify` | check the hashes of the registered products |
+| `add` | `site`, `facility`, `project`, `person`, `account`, `antenna`, `feed`, `receiver`, `backend`, `host`, `mode` | the inventory: who, where, which hardware, and which mode (bitstream × registers × script) |
+| `import` | `firmware`, `profile`, `script`, `design` | the artefacts of a design, read from the files the SKARAB toolchain already generates; `design` defines the mode in one step |
+| `run` | `open`, `pass`, `close`, `show`, `snapshot`, `report`, `pointing` | the lifecycle of an execution; `open --plan` stores the plan as a **hashed snapshot**, not as a path |
+| — | `runs`, `products`, `inventory`, `artefacts`, `modes` | listings |
+| — | `verify` | re-hash the registered products **and** the artefacts a run's mode declares |
 
 The database is taken from `--db-url`, then `UIRAPURU_CATALOG_DB_URL`, then a
-local `catalog.db`. See [Installation](../installation.md).
+local `catalog.db`. See [Installation](../installation.md), and the bootstrap of
+a fresh database in the
+[first run runbook](https://github.com/BINGO-PB/uirapuru/blob/main/observations/first_run/README.md).
 
 ## Control CLI
 
@@ -38,11 +41,29 @@ local `catalog.db`. See [Installation](../installation.md).
 uirapuru_control run --plan observation.toml [--dry-run]
 uirapuru_control status
 uirapuru_control check-remote
+uirapuru_control skarab stats   --plan observation.toml
+uirapuru_control skarab acquire --plan observation.toml [--dry-run]
+uirapuru_control skarab stop    --plan observation.toml
+uirapuru_control skarab session --plan observation.toml [--simulate]
 ```
 
 `observation.toml` is the single source of truth of a run (session,
 acquisition decisions, control-plane runtime, observation series and SDHDF
 metadata); see [Control plane](../howtos/control-plane-quickstart.md).
+
+The `skarab` verbs are the field side: `acquire`, `stop` and `stats` call the
+Python 2.7 contract below — locally or over ssh, as `[launcher] kind` decides —
+and exit `2` when the plan cannot be used (no `[skarab]` section, a missing
+profile). `session` runs the whole chain for the plan's observation series: the
+control plane, the orchestrator, the acquisition and the recording, leaving the
+SDHDF and the catalog row behind.
+
+Two names in the plan are the **catalog's**: `[acquisition] device` is the
+`backend` inventory row (the board) and `[acquisition] device_profile` is the
+`backend_mode` (bitstream × register map × script). Both travel to the recorder,
+which links the run to them; an unregistered name costs a warning, never the
+recording. See the
+[first run runbook](https://github.com/BINGO-PB/uirapuru/blob/main/observations/first_run/README.md).
 
 ## Acquisition script — the field contract
 

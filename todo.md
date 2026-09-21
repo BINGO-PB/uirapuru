@@ -166,7 +166,11 @@ fan-pwm-avg [lf|lm|lb|rb|fpga]
 help
 
 
-- [ ] Vamos fazer o wiring de uirapuru-telescope com o conteúdo do repo
+- [x] Vamos fazer o wiring de uirapuru-telescope com o conteúdo do repo
+      → os verbos de campo (`acquire`/`stop`/`stats`/`session`) estão na CLI do `uirapuru_control`
+      (`skarab`, commits `8cd9e72`/`2860630`), o plano carrega `[skarab]` e `[launcher]`, e o
+      `[acquisition] device`/`device_profile` chegam ao catálogo como `backend`/`backend_mode`
+      (commit `75748c2`)
 - [x] fazer uma limpeza em arquivos desnecessários ou legados, deixando o repo em estado limpo
       (`docs/x.yaml` era uma geração órfã do `make fpg_doc`; o `.docx` do manual foi para
       `assets/docs/`; caches e `*.pyc` efêmeros removidos; `site/` do mkdocs ignorado)
@@ -174,7 +178,11 @@ help
       → `README.md`, `LICENSE` (MIT, com o escopo do material de terceiros),
       `CONTRIBUTING.md`, `AGENTS.md` (citado em 10 lugares e **inexistente** no repo) e
       `MANIFEST.in`
-- [ ] uirapuru-catalog deve receber configuração do banco de dados, que está rodando como container de bingo-01
+- [x] uirapuru-catalog deve receber configuração do banco de dados, que está rodando como container de bingo-01
+      → banco `uirapuru` no container `postgres_container` (Postgres 16, porta 5432), schema no
+      head por `uirapuru-catalog db upgrade`; sítio, facility, placa (`skarab_01`) e o modo
+      `first_run_dec8_1k` registrados. A DSN entra por `UIRAPURU_CATALOG_DB_URL` (nunca
+      versionada, ver AGENTS.md §8) e o passo a passo está no runbook `observations/first_run/`
 - [x] Avaliar possibilidade de compilar progska em bingo-01 com GLIB vindo de conda environment para garantir funcionalidade em todas as máquinas
       → sim: `make progska_portable` (sysroot `2.17` do conda-forge + `libxcrypt`);
       validado na bingo-02 — ver `docs/howtos/makefile-targets.md#progska`
@@ -183,5 +191,12 @@ help
       `docs/howtos/`, páginas de API e de design em `docs/api/` e `docs/design/`
 - [x] Documentar alvos do makefile → `docs/howtos/makefile-targets.md` (alvos, variáveis e receitas)
 - [x] Documentar teste udp → `docs/howtos/udp-stream-test.md`
-- [ ] MVP: criar pasta /observations/first_run com todos os arquivos de configuração necessários, realizar uma observação com fpg inpe_decimation (copiado e renomeado como first_run_dec8_1k.fpg) com registro completo dos dados de uirapuru_catalog, recepção de dados por cliente spead, geração de hdf5 e registro no banco de dados.
+- [x] MVP (parte 1): criar pasta /observations/first_run com todos os arquivos de configuração necessários, realizar uma observação com fpg inpe_decimation (copiado e renomeado como first_run_dec8_1k.fpg) com registro completo dos dados de uirapuru_catalog, recepção de dados por cliente spead, geração de hdf5 e registro no banco de dados.
+      → feito simulado (o mesmo caminho de código do hardware, com a placa falsa): 581 quadros
+      por SPEAD, SDHDF válido `(581, 1, 1024, 1)`, run `first_run` ligado a `skarab_01` e ao modo
+      `first_run_dec8_1k`, produto com hash no banco e `catalog verify` com 6 verificações ok
+- [ ] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB) — hoje bloqueada pelo
+      mezanino ADC (responde só no slot 3 com FW 1.3, e o design declara `mez=1`/exige FW 2.3):
+      sem ADC configurado o `acc_cnt` não anda e não sai pacote SPEAD. Falta subir o ambiente
+      Python 3.12 na bingo-02 (`uv sync`), descomentar o `[launcher]` do plano e rodar sem `--simulate`
 - [ ] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco

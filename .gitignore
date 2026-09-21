@@ -46,6 +46,11 @@ site/
 catalog.db
 *.db-journal
 
+# --- Observações: produtos gerados (SDHDF, metadados da execução) ----------
+# A observação versiona o plano, o perfil e o FPG; o que ela *produziu* (arquivo
+# e metadados de execução) é derivado e fica fora do controle de versão.
+observations/**/products/
+
 # --- Segredos / configuração local ------------------------------------------
 .env
 *.env

@@ -1,0 +1,139 @@
+# Unified observation configuration: the SINGLE SOURCE OF TRUTH of a session.
+# Parsed by uirapuru_control.domain.plan.load_observation_plan.
+#
+# `first_run` is the MVP of the telescope stack: one observation end to end --
+# the board configured through the field contract, the SPEAD stream received,
+# the SDHDF written and the run plus its products registered in the telescope
+# catalog. The runbook is in README.md next to this file.
+#
+# The hardware (board IPs, FPG path, register values, ADC setup, capture
+# blocks) is NOT here: it lives in the device profile YAML named by
+# [acquisition].device_profile -- `first_run_dec8_1k.config.yaml`, next to this
+# file -- and is never duplicated.
+
+version = "1.0"
+
+# --- session (one SDHDF file for all observations) ---------------------------
+[session]
+name = "first_run"
+# relative to the repository root: the products of this observation stay with
+# the observation, not in a shared directory
+output_dir = "observations/first_run/products"
+
+# --- acquisition: what this run decides --------------------------------------
+[acquisition]
+device_profile = "first_run_dec8_1k"  # <device_profile>.config.yaml
+device = "skarab_01"                  # logical name (metadata and logs)
+source = "spead"                      # the board emits the INAF SPEAD stream
+stream_transport = "udp"              # receiver -> recorder
+# dest_ip: the machine running uirapuru-acquire -- it has to be on the 40GbE
+# network, because the SKARAB resolves ARP only there (10.10.20.0/24)
+spead_host = "10.10.20.1"
+# dest_port: the port the receiver binds, written into the design's registers
+spead_port = 8512
+upload_fpg = true                     # false drives the design already loaded
+
+# --- control plane runtime ---------------------------------------------------
+[control]
+verbose = false
+
+[scheduler]
+poll_interval_s = 0.5
+stop_timeout_s = 30.0
+max_restarts = 3
+restart_backoff_s = 5.0
+
+[metrics]
+host = "127.0.0.1"
+port = 9100
+
+[telemetry]
+kind = "unix"
+socket_path = "/tmp/uirapuru_control_telemetry.sock"
+
+# --- where the board software runs ------------------------------------------
+# `local` is what the simulated run uses: everything in one process tree, no
+# hardware. The field run needs `ssh`, because only the machine on the 40GbE
+# network can reach the board and receive the stream -- see README.md.
+[launcher]
+kind = "local"
+# where `<device_profile>.config.yaml` lives on the machine that owns it: here
+# it is the profile frozen next to this file, so the board side reads exactly
+# the one the plan names (and the catalog hashes)
+profile_dir = "observations/first_run"
+# kind = "ssh"
+# host = "192.168.10.1"              # bingo-02, the only host on the 40GbE
+# user = "lbarosi"
+# remote_repo = "~/uirapuru"          # the workspace synced to that machine
+# profile_dir = "~/uirapuru/yaml"     # where <device_profile>.config.yaml lives
+# acquire_python = "/home/valmir/workspace/venv_skarab_control_py27_peralex/bin/python"
+# record_python = "/home/valmir/workspace/uirapuru/.venv/bin/python"
+# connect_timeout_s = 10.0
+
+# --- how the control plane reaches the SKARAB field contract -----------------
+# The three operations (acquire/stop/stats) are the ones documented by the
+# script below: payload in, one JSON object on stdout, exit 0/1/2. With
+# [launcher] kind = "ssh" these paths are the ones on the acquisition machine.
+[skarab]
+script = "pipelines/python/uirapuru_decimation8_1k.py"
+python = "/home/valmir/workspace/venv_skarab_control_py27_peralex/bin/python"
+payload = "observations/first_run/first_run_dec8_1k.config.yaml"
+timeout_s = 300.0
+
+# --- the observing series (one SDHDF file holds them all) --------------------
+[[observations]]
+id = "01"
+name = "first_run_sky"
+mode = "sky"                          # sky -> astronomy_data
+duration_s = 30.0
+description = "First light: drift scan over the HI band with the decimation-8 design"
+
+[observations.mezzanine]
+decimation = 8
+integration = 1
+n_fft = 4096
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 1120.0         # the design's DDC centre
+bandwidth_mhz = 0.1866
+
+# --- SDHDF metadata that cannot be derived from the observations --------------
+# The groups below land in the SDHDF file; observation_metadata.json next to
+# this file is the same content as a standalone template, for tools that take a
+# file instead of the plan.
+[metadata.project]
+REAL_USER = "Luciano Barosi"
+PROJECT_NAME = "Uirapuru First Light"
+PROJECT_PI = "BINGO Collaboration"
+
+[metadata.observation]
+OBSERVER = "lbarosi"
+OBSERVATION_TYPE = "DRIFT-SCAN"
+INSTRUMENT = "UIRAPURU"
+RECEIVER = "UIRAPURU_REC_01"
+TELESCOPE = "UIRAPURU"
+PROJECT_ID = "BS-001"
+NUMBER_OF_BEAMS = 1
+
+[metadata.instrument]
+NAME = "backend-01"
+MODEL = "Skarab"
+CONNECTION_TYPE = "40GbE"
+BITSTREAM_NAME = "first_run_dec8_1k.fpg"
+
+[metadata.receiver]
+RECEIVER_NAME = "UIRAPURU_REC_01"
+DIAGRAM_FILE = "UIRAPURU_REC_01.png"
+
+[metadata.telescope]
+TELESCOPE_TYPE = "transit"
+
+[metadata.beam]
+LABEL = "beam_0"
+ALT = 0.0
+AZ = 0.0
+
+[metadata.band]
+LABEL = "band_0"
+NUMBER_OF_CHANNELS = 1024
