@@ -25,8 +25,9 @@ máquinas compartilham é o `/share` da bingo-02, montado na bingo-01 em
 | Cópia do projeto no NFS | `/share/share-bingo02/uirapuru` = `/share/uirapuru` na bingo-02 | `git status` limpo **do lado da bingo-02** |
 | Ambiente Python 3 na bingo-02 | `uv` 0.12.17 + Python 3.12.14 + `uv sync` do workspace | `uv run uirapuru_control --help` OK |
 | Catálogo alcançável da bingo-02 | Postgres do container na bingo-01, porta 5432 | conexão TCP testada |
-| Ambiente Python 2.7 de campo | cópia do venv validado da bingo-01 para `/share/lbarosi/UIRAPURU/venvs/` na bingo-02 | (em verificação — ver §4) |
+| Ambiente Python 2.7 de campo | cópia do venv validado da bingo-01 para `/share/lbarosi/UIRAPURU/venvs/` na bingo-02 | Python 2.7.15 + casperfpga `0.1.dev952` (fork Peralex) + PyYAML 5.4.1 + `bin/progska` |
 | Placa streamando | último relatório real de sessão: 68 451 pacotes a 56.7 MB/s | `data/sessao_20260920T164343Z.json` |
+| Leitura real da placa por este caminho | `skarab stats` OK, `exit 0`, `status ok` | §3.1 |
 
 O `uv sync` roda no **workspace** de `src/uirapuru_telescope` e resolve as
 quatro aplicações *e* o `uirapuru_catalog` (que entra por path) — não é preciso
@@ -59,6 +60,44 @@ O plano de `observations/first_run/` já está com `[launcher] kind = "local"` e
 `[skarab] python = "/home/valmir/workspace/venv_skarab_control_py27_peralex/bin/python"`
 — que é o interpretador **da bingo-02** (ver §4: ele precisa de PyYAML).
 
+Enquanto essa decisão não é tomada, o caminho que funciona hoje é apontar o
+plano para o venv do repositório:
+
+```bash
+P=/share/lbarosi/UIRAPURU/venvs/casperfpga27/bin/python
+sed "s|^python = .*|python = \"$P\"|" \
+    observations/first_run/observation.toml > /tmp/first_run.bingo02.toml
+$TOOLS/uirapuru_control skarab stats --plan /tmp/first_run.bingo02.toml --json
+```
+
+### 3.1 O que a placa respondeu (2026-09-21, real)
+
+Primeira leitura real por este caminho — `uirapuru_control skarab stats --json`
+contra `10.10.20.101`, em 0,342 s, `exit_code 0`, `status ok`:
+
+| Campo | Valor |
+|---|---|
+| `board.host` | `10.10.20.101` |
+| `board.embedded_software_version` | `3.21.127` (a placa foi atualizada desde a sessão de 2026-09-20, que reportava `3.20.331`) |
+| `board.ethernet_links.raw` | `0x000F0063` — 1GbE up e **40GbE link 0 up** |
+| `design.build_date` | `15-Sep-2026 16:30:40` |
+| `design.bitstream_md5` | `85030c0dcf9f659dede9dff27b773682` |
+| `design.clock_source` | `adc_clk` |
+| `design.adc_yellow_block_type` | `xps:skarab_adc4x3g_14` |
+| `stream.register` | `acc_cnt` |
+| `stream.first` → `stream.second` | `113213129` → `113214232` |
+| `stream.running` | **`true`** — a placa está acumulando |
+| `payload_sha256` | `5da5ef0af252…` (o perfil congelado de `observations/first_run/`) |
+
+O `stream.running = true` é o dado que importa: o contador de acumulação anda,
+ou seja, o ADC está configurado e o design acumula — o bloqueio de mezanino
+registrado em 2026-09-20 saiu do caminho. A observação real pode ser tentada.
+
+Único aviso, esperado: `a placa nao forneceu o memory map: usando
+first_run_dec8_1k.fpg (pode nao refletir o design realmente carregado)` — o
+casperfpga não conseguiu ler o `.fpg` da flash da placa e o script caiu para o
+arquivo do perfil.
+
 ## 4. Aprendizados que custaram tempo
 
 ### 4.1 O interpretador de campo precisa do fork Peralex **e** de PyYAML
@@ -67,19 +106,23 @@ O plano de `observations/first_run/` já está com `[launcher] kind = "local"` e
 |---|---|---|---|
 | `/home/valmir/workspace/venv_skarab_control_py27_peralex` | fork Peralex (`0.1.dev952+main`) | **ausente** | `exit 2`: *PyYAML indisponivel e o payload nao e JSON valido* |
 | conda `casperenv` | **upstream 3.3** | 5.4.1 | `AttributeError: 'module' object has no attribute 'FIRST_NYQ_ZONE'` |
-| `venvs/casperfpga27` do repositório (copiado) | fork Peralex | 5.4.1 | é o que o script espera |
+| `/share/lbarosi/UIRAPURU/venvs/casperfpga27` (copiado) | fork Peralex `0.1.dev952` | 5.4.1 | **funciona** (é o que produziu a leitura de §3.1) |
 
 Ou seja: o script de campo usa API do **fork Peralex** (`FIRST_NYQ_ZONE` e
 companhia), então casperfpga upstream não serve; e ele lê o profile YAML, então
-PyYAML é obrigatório. Duas correções possíveis, a decidir:
+PyYAML é obrigatório. Três correções possíveis, **a decisão é do autor**:
 
-1. `pip install pyyaml` no venv do `/home/valmir` (**um comando**, mas o venv
-   não tem permissão de escrita para o usuário `lbarosi`);
-2. manter o venv do repositório, recriado na bingo-02 com
+1. `pip install pyyaml` no venv do `/home/valmir` — é o caminho mais limpo a
+   longo prazo (é o venv de campo "de verdade"), mas ele não tem permissão de
+   escrita para o usuário `lbarosi`; um comando resolve;
+2. recriar o venv dentro do repositório na bingo-02 com
    `make repositories && make skarab_py27_venv && make progska_portable`
-   (autocontido e reproduzível, ~30 min);
-3. usar a cópia colocada em `/share/lbarosi/UIRAPURU/venvs/casperfpga27` (o que
-   está funcional hoje, sem recriar nada).
+   (autocontido e reproduzível, ~30 min — e fecha a pendência "reimplantar o
+   venv de campo na bingo-02");
+3. manter a cópia funcional de hoje,
+   `/share/lbarosi/UIRAPURU/venvs/casperfpga27/bin/python` (a que produziu a
+   leitura de §3.1), sabendo que ela mora fora do repositório e depende do
+   `py27-seed` no mesmo caminho absoluto.
 
 ### 4.2 Um virtualenv py2.7 não muda de caminho
 

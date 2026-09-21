@@ -224,6 +224,14 @@ help
 - [ ] Docs: esclarecer **quem spawna o cliente SPEAD** e o vocabulário das camadas — `uirapuru_acquire`
       é um pacote com `skarab/` (py2.7, fala com a placa) e `receiver/` (py3, cliente SPEAD, spawnado
       pelo orquestrador via launcher); `docs/api/index.md` descreve as duas numa linha só
-- [ ] Testes reais na bingo-02 a partir de `/share/uirapuru` + **outputs reais nos docs**: rodar
-      `skarab stats`, `skarab acquire --dry-run` e a sessão completa com o bitstream
-      `observations/first_run/first_run_dec8_1k.fpg`
+- [x] Testes reais na bingo-02 a partir de `/share/uirapuru` — pré-voo
+      → `skarab stats` contra a placa real funcionou: `exit 0`, `status ok`, `acc_cnt`
+      `113213129 -> 113214232` com `stream.running = true` (o ADC está configurado e o design
+      acumula; o bloqueio do mezanino saiu do caminho). Evidência e o ambiente em
+      `docs/plans/bingo02-field-deployment.md` §3.1
+- [ ] Decidir o interpretador de campo canônico na bingo-02 (o plano aponta para o venv do
+      `/home/valmir`, que tem o fork Peralex mas **não** tem PyYAML): (a) `pip install pyyaml`
+      naquele venv, (b) recriar com `make repositories && make skarab_py27_venv &&
+      progska_portable` no repo copiado, ou (c) manter `/share/lbarosi/UIRAPURU/venvs/casperfpga27`
+- [ ] A observação **real** completa (`skarab session --no-simulate`) + `acquire --dry-run`, e os
+      outputs reais nos docs (o bitstream é `observations/first_run/first_run_dec8_1k.fpg`)

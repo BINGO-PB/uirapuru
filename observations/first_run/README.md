@@ -72,6 +72,11 @@ uv run uirapuru_control skarab session \
 
 ## Rodar no hardware
 
+O passo a passo do ambiente na máquina da 40GbE (bingo-02) — incluindo a
+armadilha do interpretador Python 2.7 que precisa do fork Peralex **e** de
+PyYAML — está em
+[`docs/plans/bingo02-field-deployment.md`](../../docs/plans/bingo02-field-deployment.md).
+
 Só a máquina que está na rede da 40GbE alcança a placa e recebe o stream (a
 SKARAB resolve ARP apenas em `10.10.20.0/24`), então o software da placa roda
 na bingo-02 e o plano de controle o alcança por ssh:
