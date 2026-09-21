@@ -60,6 +60,12 @@ O plano de `observations/first_run/` já está com `[launcher] kind = "local"` e
 `[skarab] python = "/home/valmir/workspace/venv_skarab_control_py27_peralex/bin/python"`
 — que é o interpretador **da bingo-02** (ver §4: ele precisa de PyYAML).
 
+O caminho guiado (o notebook `notebooks/00_observation.ipynb`) usa
+`observations/first_run/observation_30min.toml`: mesmo hardware e mesmo device
+profile, com `duration_s = 1800` e o run `gnss_30min_b`, para não reescrever o
+produto da série de 2 h. A seção 7 daquele notebook é a receita passo a passo
+(kernel, DSN, pré-voo e execução).
+
 Enquanto essa decisão não é tomada, o caminho que funciona hoje é apontar o
 plano para o venv do repositório:
 
@@ -292,7 +298,7 @@ relativo ao repositório.
 ## 6. Onde continuar
 
 - Runbook da observação: [`observations/first_run/README.md`](https://github.com/BINGO-PB/uirapuru/blob/main/observations/first_run/README.md)
-- Passo a passo no notebook: [`00_observation.ipynb`](https://github.com/BINGO-PB/uirapuru/blob/main/src/uirapuru_telescope/notebooks/00_observation.ipynb)
+- Passo a passo no notebook: [`00_observation.ipynb`](https://github.com/BINGO-PB/uirapuru/blob/main/notebooks/00_observation.ipynb)
 - Modelo de dados e política do catálogo: [ADR-0011](../adr/0011-catalog-data-model.md)
 - Caminho de aquisição SPEAD e a fronteira 2.7 × 3: [ADR-0010](../adr/0010-spead-acquisition-path.md)
 - Lista viva de pendências: [`todo.md`](https://github.com/BINGO-PB/uirapuru/blob/main/todo.md)

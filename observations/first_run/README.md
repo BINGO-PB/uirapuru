@@ -12,6 +12,7 @@ registrados no catálogo.
 | `first_run_dec8_1k.fpg` | o bitstream do run — cópia do design validado em 2026-09-20 (`uirapuru_decimation8_1k_fix.fpg`, md5 `f6130dea…`) |
 | `first_run_dec8_1k.config.yaml` | o **device profile**: a verdade de hardware (IPs da placa, FPG, ADC, registradores, destino SPEAD) |
 | `observation.toml` | o **plano único** do run: sessão, aquisição, runtime do control plane, série de observações, metadados SDHDF e a seção `[skarab]` |
+| `observation_30min.toml` | o **elenco de 30 min** do mesmo run: plano idêntico com `duration_s = 1800` e nome de run próprio (`gnss_30min_b`) — é o que o notebook `notebooks/00_observation.ipynb` dirige |
 | `observation_request.json` | a mesma requisição no formato do caminho de campo (payload do script Python 2.7) |
 | `observation_metadata.json` | o mesmo conteúdo de `[metadata.*]` como template autônomo, para ferramentas que recebem um arquivo |
 | `products/` | onde o SDHDF e os demais produtos do run são escritos (gerado; `.hdf` não é versionado) |
@@ -103,6 +104,16 @@ uv run uirapuru_control skarab acquire --plan ../../observations/first_run/obser
 
 O primeiro é somente leitura (identidade, links, design em execução); o
 segundo imprime o payload e o argv exato sem encostar na placa.
+
+## A janela de 30 minutos (o notebook)
+
+O caminho guiado — plano e profile, pré-voo, execução, validação do SDHDF,
+*waterfall* e as consultas ao catálogo — é `notebooks/00_observation.ipynb`, e
+por padrão ele aponta para `observation_30min.toml`: mesmo hardware e mesmo
+device profile do plano principal, com `duration_s = 1800` e o run
+`gnss_30min_b`, para que a série curta não reescreva o produto da série de 2 h
+(`gnss_2h_b`). A receita da máquina (bingo-02, 40GbE, kernel e DSN) está na
+seção 7 do próprio notebook.
 
 ## O que é sucesso
 

@@ -70,7 +70,7 @@ uv run uirapuru_control skarab session \
 runbook bootstraps the database and registers the board and the mode first.
 The same session as a guided walkthrough -- plan, board pre-flight, the file,
 the plots and the catalog queries -- is
-[`notebooks/00_observation.ipynb`](https://github.com/BINGO-PB/uirapuru/blob/main/src/uirapuru_telescope/notebooks/00_observation.ipynb).
+[`notebooks/00_observation.ipynb`](https://github.com/BINGO-PB/uirapuru/blob/main/notebooks/00_observation.ipynb).
 
 ```bash
 cd src/uirapuru_catalog

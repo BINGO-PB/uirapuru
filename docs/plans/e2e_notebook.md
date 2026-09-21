@@ -7,6 +7,10 @@
 > **Status: PLANO rev.3 — item map INAF incorporado (2026-09-15); aguardando
 > aval para implementar.**
 >
+> Os caminhos `notebooks/...` deste plano são relativos à **raiz do
+> repositório**: é onde a pasta vive agora (`src/uirapuru_telescope/notebooks/`
+> na época da rev.3).
+>
 > Rev.2 (fronteira py2.7, SPEAD real, arquivo único, `mode` sky/hot/warm/cold)
 > **permanece**. A rev.3 muda só o **contrato de fio**:
 > - o item map inventado da rev.2 foi **substituído pelo mapa do INAF**

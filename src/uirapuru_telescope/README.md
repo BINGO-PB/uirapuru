@@ -54,9 +54,12 @@ Python 2.7 environment built by the repository root `Makefile`
 src/uirapuru_telescope/       uv workspace root (this meta-package)
 ├── apps/<app>/               one member per application
 ├── examples/                 reference observation plan (observation.toml)
-├── notebooks/                end-to-end session notebook + its plan
 └── tests/                    acquire / control / record / orchestrator
 ```
+
+The notebooks that drive this workspace live at the **repository root**
+(`notebooks/`), next to `observations/`: they find the checkout by walking up
+from their own directory, so they are not tied to `src/`.
 
 Quality gates (same conventions as the SDHDF engine): `ruff check .`,
 `ruff format --check .`, `mypy`, `pytest` and the module-docstring header check

@@ -279,12 +279,12 @@ help
       `observations/first_run/first_run_dec8_1k.fpg`), confirmar quadros > 0 e trazer os outputs
       reais para os docs
 - [x] Construção de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
-      → `src/uirapuru_telescope/notebooks/00_observation.ipynb`: o plano e o device profile, o
+      → `notebooks/00_observation.ipynb`: o plano e o device profile, o
       pré-voo (`stats`, `acquire --dry-run`) e as propriedades da SKARAB, a execução
       (`skarab session`), a validação/estrutura/metadados do SDHDF, waterfall + espectro médio
       + potência total e as consultas ao catálogo (run, pass, produto, modo e artefatos).
-      Validado de ponta a ponta com o run simulado; versionado **sem outputs**, porque o log da
-      cadeia ecoa a DSN do banco
+      Validado de ponta a ponta com o run simulado; os outputs ficam versionados, com a **DSN
+      redigida** (a célula que transmite o log da cadeia troca as credenciais por `***`)
 - [x] Publicar o repositório na organização BINGO-PB
       → `BINGO-PB/uirapuru` (privado, como os demais da organiza\u00e7\u00e3o), `main` publicado; o repo local
       ganhou o remote `origin` (`git@github.com:BINGO-PB/uirapuru.git`)

@@ -35,7 +35,8 @@ dev = [
     "pyyaml>=6",
     # waterfall plots in the notebooks
     "matplotlib>=3.8",
-    # run the E2E notebook (notebooks/01_E2E_BINGO_SDHDF.ipynb)
+    # run the notebooks at the repository root (`notebooks/*.ipynb`): the
+    # kernel has to be this project's environment, the notebooks find it
     "ipykernel>=6.29",
     # the acquisition E2E registers the session in the catalog (PostgreSQL)
     "bingo-sdhdf-files[db]",
@@ -104,7 +105,6 @@ extend-exclude = [
     "apps/uirapuru_acquire/src/uirapuru_acquire/ports.py",
     "apps/uirapuru_acquire/src/uirapuru_acquire/udp_stream_server.py",
     "apps/uirapuru_acquire/src/uirapuru_acquire/unix_stream_server.py",
-    "notebooks",
 ]
 
 [tool.ruff.lint]

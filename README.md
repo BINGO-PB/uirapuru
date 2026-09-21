@@ -48,6 +48,7 @@ flowchart LR
 | `src/uirapuru_telescope/` | the four observation applications — `control`, `acquire`, `record`, `orchestrator` (uv workspace) | Python ≥ 3.11 |
 | `src/uirapuru_catalog/` | facility catalog: inventory, runs, products and provenance | Python ≥ 3.11 |
 | `observations/` | one directory per observation: request, metadata, specification | — |
+| `notebooks/` | the guided walkthroughs — `00_observation.ipynb` (a whole session) and `01_E2E_BINGO_SDHDF.ipynb` (the fake-SKARAB E2E) | Jupyter + Python ≥ 3.11 |
 | `data/` | session reports written by `make session` (not versioned) | — |
 | `repositories/` | the Peralex clones (`casperfpga`, `mlib_devel`, `skarab_yb_docs`), fetched on demand (not versioned) | — |
 | `docs/` | documentation, rendered with MkDocs | — |

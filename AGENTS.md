@@ -197,7 +197,9 @@ both sides must stay in the **common subset**.
   page — a new page is not published until it is added there.
 - `src/` holds the Python 3 projects (one directory per distribution);
   `mk/` + `scripts/` + `pipelines/` + `net/` are the field toolchain;
-  `observations/` is the observation record; `docs/` is the documentation.
+  `observations/` is the observation record; `notebooks/` holds the guided
+  walkthroughs (they drive the console scripts of
+  `src/uirapuru_telescope/.venv`); `docs/` is the documentation.
 - A new `mk/` fragment must declare its own `.PHONY` targets and document
   every target with a `## ` comment on the target line — that is what
   `make help` prints.
