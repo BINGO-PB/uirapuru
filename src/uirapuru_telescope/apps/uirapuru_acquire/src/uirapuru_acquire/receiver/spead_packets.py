@@ -75,6 +75,20 @@ MAX_OPEN_HEAPS = 8
 #: A packet asking for more than this is not data to make room for.
 MAX_HEAP_BYTES = 512 * 1024
 
+#: How far ahead of the highest counter already *accepted* the next heap may be.
+#: The counter is the sender's own and advances one heap at a time, so a jump of
+#: millions is not a next heap -- it is a bit-flipped ``0x8001``. Opening it would
+#: hand over a phantom frame and could drag the high-water mark past the live
+#: counter, which is what silenced a take (2026-09-21).
+MAX_HEAP_JUMP = 1 << 20
+
+#: Consecutive stragglers tolerated before the stream is read as restarted. The
+#: board resets its heap counter when something writes ``cnt_rst``, and one
+#: poisoned immediate has the same effect: every later packet looks like a
+#: straggler of a heap already handed over. A genuine straggler is one of a
+#: handful of reordered packets, so this many in a row mean the mark is stale.
+LATE_PACKETS_BEFORE_RESYNC = 64
+
 
 class MalformedPacketError(ValueError):
     """A datagram that is not a packet of this stream."""
@@ -174,17 +188,30 @@ class HeapAssembler:
     A heap is closed as soon as either the sender's own ``0x8002`` length is
     reached (our emitter does that) or a packet of a newer heap arrives (the
     board never reaches its declared 512 KiB, so this is what closes its heaps).
+
+    The counters are also the receiver's defence against the sender's numbers:
+    a counter too far ahead of the last accepted one is refused rather than
+    opened, and a counter that goes back and *stays* there re-anchors the
+    assembler instead of being dropped forever.
     """
 
     max_open: int = MAX_OPEN_HEAPS
+    #: Consecutive stragglers that mean the high-water mark is stale.
+    resync_after: int = LATE_PACKETS_BEFORE_RESYNC
     packets: int = 0
     heaps: int = 0
     malformed: int = 0
     late_packets: int = 0
     evicted: int = 0
     single_packet_heaps: int = 0
+    #: Times the stream was read as restarted and the heap state dropped.
+    resyncs: int = 0
     #: Highest heap already handed over: a packet at or below it is a straggler.
     last_closed: int = -1
+    #: Highest heap counter accepted: the reference for :data:`MAX_HEAP_JUMP`.
+    last_seen: int = -1
+    #: Stragglers counted since the last accepted packet.
+    _late_run: int = 0
     #: Open heaps, oldest first (dicts keep insertion order).
     _open: dict[int, bytearray] = field(default_factory=dict)
     _immediates: dict[int, dict[int, int]] = field(default_factory=dict)
@@ -198,7 +225,10 @@ class HeapAssembler:
         No buffer here is sized from a datagram's own numbers before
         :func:`parse_packet` has bounded them (see :data:`MAX_HEAP_BYTES`): this
         method allocates at most a heap data area, and never propagates an
-        exception from one malformed datagram.
+        exception from one malformed datagram. Neither does one poisoned
+        immediate silence the stream -- a counter too far ahead is refused, and a
+        counter that goes back and stays there re-anchors the assembler (see
+        :data:`MAX_HEAP_JUMP` and :data:`LATE_PACKETS_BEFORE_RESYNC`).
         """
         self.packets += 1
         try:
@@ -209,16 +239,34 @@ class HeapAssembler:
         cnt = packet.heap_cnt
         buffer = self._open.get(cnt)
         if buffer is None:
-            if cnt <= self.last_closed:
-                # a straggler of a heap already handed over: too late to place
-                self.late_packets += 1
+            if self.last_seen >= 0 and cnt > self.last_seen + MAX_HEAP_JUMP:
+                # not a next heap: a corrupted 0x8001. Opening it would hand over
+                # a phantom frame, and the length it declares could close it at
+                # once, dragging the high-water mark past the live counter
+                self.malformed += 1
                 return
+            if cnt <= self.last_closed:
+                self.late_packets += 1
+                self._late_run += 1
+                if self._late_run < self.resync_after:
+                    # a straggler of a heap already handed over: too late to place
+                    return
+                # the counter went back and *stayed* there: either the sender
+                # restarted (the board resets on ``cnt_rst``) or a poisoned
+                # immediate put the mark out of reach. Dropping every packet
+                # below the mark would keep the receiver silent for the rest of
+                # the session, so start over instead
+                self._resync()
+            else:
+                self._late_run = 0
             self._close_older_than(cnt)
             self._open[cnt] = bytearray()
             self._immediates[cnt] = packet.immediates
             while len(self._open) > self.max_open:
                 self._evict(min(self._open))
             buffer = self._open[cnt]
+            if cnt > self.last_seen:
+                self.last_seen = cnt
         self._packets_per_heap[cnt] = self._packets_per_heap.get(cnt, 0) + 1
         start = packet.payload_offset
         end = start + len(packet.payload)
@@ -244,6 +292,21 @@ class HeapAssembler:
         return ready
 
     # -- internals -----------------------------------------------------
+    def _resync(self) -> None:
+        """Drop the heap state after the sender's counter went back.
+
+        Everything the high-water mark protected against is a straggler *of this
+        stream*: a counter below every heap already handed over means the stream
+        that set the mark is gone, so the next packet re-anchors on its own.
+        """
+        self.resyncs += 1
+        self._late_run = 0
+        self.last_closed = -1
+        self.last_seen = -1
+        self._open.clear()
+        self._immediates.clear()
+        self._packets_per_heap.clear()
+
     def _close_older_than(self, cnt: int) -> None:
         for older in [key for key in self._open if key < cnt]:
             self._close(older)

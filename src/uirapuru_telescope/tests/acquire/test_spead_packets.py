@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 
 from uirapuru_acquire.receiver.spead_packets import (
+    ID_HEAP_CNT,
+    ID_HEAP_LENGTH,
     ID_PAYLOAD_LENGTH,
     ID_PAYLOAD_OFFSET,
     MAX_HEAP_BYTES,
@@ -191,3 +193,58 @@ def test_a_payload_ending_exactly_at_the_area_is_accepted() -> None:
     packet = parse_packet(_with_immediate(_datagrams()[0], ID_PAYLOAD_OFFSET, offset))
 
     assert packet.payload_offset == offset
+
+
+def test_a_bit_flipped_heap_counter_cannot_silence_the_stream() -> None:
+    """A poisoned ``0x8001`` must not put the high-water mark out of reach.
+
+    This is what killed a take (2026-09-21): a corrupted counter opened a heap
+    that its own (small) declared length closed at once, so the mark jumped far
+    ahead of the live counter -- and from then on every real packet was counted
+    as a straggler and dropped. No log line, no ``dropped``, no crash: the board
+    streamed into a receiver that would never hand over another frame.
+    """
+    datagrams = _datagrams()
+    assembler = HeapAssembler()
+    for datagram in datagrams[:6]:  # three heaps: the mark is live
+        assembler.feed(datagram)
+    assert len(assembler.take()) == 2, "the third heap is still open"
+
+    poisoned = _with_immediate(
+        _with_immediate(datagrams[0], ID_HEAP_CNT, 1 << 40), ID_HEAP_LENGTH, 8192
+    )
+    assembler.feed(poisoned)
+
+    assert assembler.malformed == 1, "the phantom heap was counted, not opened"
+    assert assembler.last_closed < 1 << 40, "the mark did not move"
+
+    # and the stream keeps flowing, which is the whole point
+    for datagram in datagrams[6:14]:
+        assembler.feed(datagram)
+
+    assert len(assembler.take()) == 4
+    assert assembler.late_packets == 0
+
+
+def test_a_counter_that_goes_back_re_anchors_instead_of_dropping_forever() -> None:
+    """The board resets its heap counter when something writes ``cnt_rst``.
+
+    Feeding the same datagrams with the counter renumbered from 1 is what the
+    receiver sees after that reset: without the re-anchor every one of them is a
+    straggler of a heap already handed over, for the rest of the session.
+    """
+    datagrams = _datagrams()
+    assembler = HeapAssembler(resync_after=3)
+    for datagram in datagrams[:6]:
+        assembler.feed(datagram)
+    assembler.take()
+
+    restarted = [
+        _with_immediate(datagram, ID_HEAP_CNT, 1 + index // 2)
+        for index, datagram in enumerate(datagrams)
+    ]
+    for datagram in restarted:
+        assembler.feed(datagram)
+
+    assert assembler.resyncs == 1
+    assert assembler.take(), "the stream hands heaps over again"

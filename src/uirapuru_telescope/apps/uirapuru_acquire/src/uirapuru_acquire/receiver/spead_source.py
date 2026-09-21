@@ -119,6 +119,11 @@ class SpeadStats:
     #: the heap past the wire's own data area (``spead_packets.MAX_HEAP_BYTES``).
     #: Non-zero means the stream glitched; it is not by itself a receiver fault.
     malformed: int = 0
+    #: Datagrams of a heap already handed over: packet reordering, or the symptom
+    #: of a counter that went back (see ``spead_packets.LATE_PACKETS_BEFORE_RESYNC``).
+    late_packets: int = 0
+    #: Times the stream was read as restarted and the heap state dropped.
+    resyncs: int = 0
 
 
 class SpeadFrameSource:
@@ -303,4 +308,6 @@ class SpeadFrameSource:
             dropped=self._dropped,
             payload_bytes=self._payload_bytes,
             malformed=opened.malformed,
+            late_packets=opened.late_packets,
+            resyncs=opened.resyncs,
         )

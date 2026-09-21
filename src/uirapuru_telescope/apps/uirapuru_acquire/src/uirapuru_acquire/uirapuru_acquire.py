@@ -153,12 +153,15 @@ def run_receiver(
                 next_stats = time.time() + stats_interval
                 stats = source.stats()
                 log.info(
-                    "heaps=%d frames=%d chunks=%d dropped=%d malformed=%d packets=%d",
+                    "heaps=%d frames=%d chunks=%d dropped=%d malformed=%d "
+                    "late=%d resyncs=%d packets=%d",
                     stats.heaps,
                     stats.frames,
                     stats.chunks,
                     stats.dropped,
                     stats.malformed,
+                    stats.late_packets,
+                    stats.resyncs,
                     stats.packets,
                 )
     finally:
