@@ -98,6 +98,22 @@ $V/bin/python inpe_decimation8_1k_barosi.py 10.10.20.101 -l 100 -b inpe_decimati
 7. **`progska` com argumentos trocados** — ao reprogramar pela 40GbE neste fork o
    programa aborta com `progksa: can't open file '1988'`. Enquanto isso não for
    resolvido, use `--no-upload` (design já carregado) ou programe pela 1GbE.
+8. **Sessão gravou 0 quadros** — o recorder encerra o run como **`aborted`** (não
+   `completed`) e sai com o status **3**: o critério de sucesso do runbook é
+   quadros > 0, e um arquivo vazio arquivado como observação concluída é uma mentira
+   que o catálogo guarda. O arquivo continua registrado como produto — o que muda é
+   o status do run. Confira o buffer do socket ([`udp-stream-test.md`](udp-stream-test.md))
+   e o destino SPEAD (item 2).
+9. **O recorder recusa o arquivo** — uma segunda execução com o mesmo nome encontra o
+   SDHDF **já registrado** e para com o status **4** antes de escrever: o caminho é
+   determinístico e o catálogo congelou o hash daquele arquivo, então sobrescrevê-lo
+   cegaria o `verify`. Para acrescentar uma passada ao mesmo arquivo use `--append`
+   (as integrações que já estão lá ficam); para começar de novo por cima, `--force`.
+10. **`ModuleNotFoundError: No module named 'casperfpga'`** — o processo que fala com
+   a placa rodou no Python 3. O interpretador de campo é o do plano (`[skarab] python`,
+   o venv py2.7) e o orquestrador **checa antes de subir a cadeia**, apontando qual
+   interpretador falhou; `--acquire-python` o escolhe e `--simulate` (placa falsa, que
+   é código Python 3) dispensa a checagem.
 
 ## 6. Checklist antes da sessão
 

@@ -15,8 +15,25 @@ this page is the map.
 | `uirapuru-record` | `uirapuru-record` | Python 3.11+ | acquisition software / data server → SDHDF + catalog |
 | `uirapuru-catalog` | `uirapuru-catalog` | Python 3.11+ | the facility catalog |
 
-## Catalog CLI
+### The two layers of `uirapuru_acquire` (who starts whom)
 
+`uirapuru_acquire` is one distribution with two runtimes, and that split is why
+the field machine has two interpreters:
+
+| Layer | Runs on | What it is | Started by |
+|---|---|---|---|
+| `uirapuru_acquire/skarab/` | **Python 2.7** (the field venv, `[skarab] python`) | the SKARAB layer: `casperfpga`, `progska`, the device profile, the field contract script | `uirapuru_control`'s launcher, or the orchestrator's `--acquire-python` |
+| `uirapuru_acquire/receiver/` | Python 3.11+ | the SPEAD client: reads the INAF heaps and forwards `URPU` frames to the recorder | `uirapuru-orchestrator`, with the Python 3 interpreter of the workspace |
+
+The orchestrator spawns the receiver and `uirapuru_record` with Python 3, and the
+SKARAB control app with `--acquire-python` — the plan's `[skarab] python`, the
+venv that has `casperfpga`. A run that talks to real hardware checks that
+interpreter **before** the chain starts: the wrong one is an error the operator
+can fix, not a `ModuleNotFoundError` from inside a child while the recorder waits
+for a stream (`--simulate` drives the fake board, which is Python 3 code, and
+skips the check).
+
+## Catalog CLI
 ```bash
 uirapuru-catalog --help
 ```

@@ -103,14 +103,15 @@ registers:
       **O plano já respeita isso**: `[acquisition] upload_fpg = false` chega ao script como
       `--no-upload` (o caminho do `session` ignorava o campo e tentava reprogramar —
       corrigido com testes em 2026-09-21)
-- [ ] 🐞 **A aquisição não carrega o `.fpg`**: o processo que deveria programar a placa
-      morre em `ModuleNotFoundError: No module named 'casperfpga'` (o `casperfpga` é do
-      py2.7 de campo; o caminho do telescope roda em py3 — ADR-0012, “o passo de aquisição
-      não configura a placa”), e o `progska` do item acima fecha o mesmo caminho. Hoje a
-      sessão só grava porque a placa **já estava** configurada e transmitindo: tolerável
-      supervisionado, risco no não assistido. Decidir o caminho (spawnar o controlador com
-      o interpretador py2.7 do perfil, ou assumir `upload_fpg = false` como contrato) e
-      cobrir com teste
+- [~] 🐞 **A aquisição não carrega o `.fpg`**: o processo que deveria programar a placa
+      morria em `ModuleNotFoundError: No module named 'casperfpga'` (o `casperfpga` é do
+      py2.7 de campo; o caminho do telescope roda em py3). **Decidido em 2026-09-21**: o
+      interpretador que fala com a placa é o do plano (`[skarab] python`, o venv py2.7), ele
+      viaja até o launcher (`uirapuru_control`) e é **validado antes da cadeia subir** no
+      orquestrador — interpretador errado vira erro de uma linha, não um traceback dentro do
+      filho (`--simulate` dispensa, porque a placa falsa é código py3). O **upload** em si
+      continua dependendo do item do `progska` acima: hoje a sessão de campo usa
+      `upload_fpg = false`
 - [ ] Levar ao BINGO_SDHDF as pendências do contrato de metadados (ADR-0012 §6): alargar
       `OBSERVATION_TYPE`/`RECEIVER`/`DATE`/`LABEL`, um campo que aceite
       `POLARISATION_TYPE` como **lista** (o `|S4` não cabe `xx,yy,re_xy,im_xy`), uma
@@ -125,14 +126,23 @@ registers:
       `net/99-urapuru-40gbe.conf` (aplicado e persistido na bingo-02), o receptor passa a
       avisar no log quando o buffer concedido é pequeno demais, e o ajuste virou seção de
       `docs/howtos/udp-stream-test.md`
-- [ ] 🔴 Sessão com `exit 0` e **0 quadros** registrada como `completed` no catálogo: nada
-      verifica o critério de sucesso do runbook (quadros > 0). Decidir a política (aviso
-      alto / `ABORTED` / contagem que o `verify` recuse) e implementar no recorder
-- [ ] 🔴 `uirapuru-catalog verify` na bingo-02 acusa `missing=9` (`firmware`,
+- [~] 🔴 `uirapuru-catalog verify` na bingo-02 acusa `missing=9` (`firmware`,
       `register_map`, `control_software`, `config_profile` do modo `first_run_dec8_1k`)
-      para os dois runs, embora `catalog modes` mostre os hashes — conferir o caminho
-      gravado (hipótese: absoluto da bingo-01) e, se for isso, registrar caminho relativo
-      ao repositório
+      para os dois runs: **hipótese confirmada em 2026-09-21** — o caminho gravado era
+      absoluto da máquina que registrou (o YAML gerado trazia `/share/lbarosi/UIRAPURU/...`).
+      Consertado no código: o catálogo grava o caminho **relativo à raiz do repositório**
+      quando o artefato está dentro dela e resolve assim na leitura
+      (`uirapuru_catalog.application.paths`, com o `verify` passando por ele), e o gerador
+      (`scripts/fpg_registers_doc.py`) escreve os caminhos do `.fpg` e do script relativos.
+      **Falta na bingo-02**: regenerar o YAML (`make pipeline_doc` — ele também atualiza a
+      análise do script, por isso é um passo deliberado) e reimportar o design
+      (`uirapuru-catalog import design …`), porque as linhas já gravadas continuam com o
+      caminho antigo
+- [x] 🔴 Sessão com `exit 0` e **0 quadros** registrada como `completed` no catálogo: **feito
+      em 2026-09-21**. A política é fechar o run como **`ABORTED`** — o arquivo continua
+      registrado como produto, mas o run não finge sucesso —, o recorder sai com o status
+      **3** e o aviso vai para o stderr: um wrapper distingue isso de um crash (1) ou de um
+      erro de uso (2). Coberto por teste (run vazio e run normal)
 - [ ] Ruído no log: as mensagens de heap incompleto vêm do próprio `spead2` e inundam o log
       do controle (89 mil linhas / 9,7 MB numa sessão de 30 s); disciplinar o nível de log
       do receptor
@@ -154,9 +164,12 @@ registers:
       Alternativa manual: `gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. _progska.c progska.c th.c netc.c -o progska.so -lpthread`
       — nunca canalizar o `gcc` para `| head` (SIGPIPE mata o build). Ver
       `docs/howtos/makefile-targets.md#progska`.
-- [ ] Escada de recuperação de placa travada (sintomas: leitura sempre `0x000F0000`,
+- [x] Escada de recuperação de placa travada (sintomas: leitura sempre `0x000F0000`,
       `Wishbone timeout`, `TypeError: 'int' object has no attribute '__getitem__'` no
-      ADC): `reset-fw` → `reboot-fpga flash` → power cycle. Registrar o procedimento.
+      ADC): `reset-fw` → `reboot-fpga flash` → power cycle — está em
+      [`docs/howtos/serial-console.md`](docs/howtos/serial-console.md) §4 (ordem
+      recomendada, com o que fazer se cada degrau não resolver) e linkada do §5 do
+      runbook de aquisição
 - [x] Console serial (Microblaze): documentado em `docs/howtos/serial-console.md`
       (conexão, lista de comandos, tabela sintoma→comando e escada de recuperação;
       linkado do §5 e §7 de `docs/howtos/acquisition-session.md`) —
@@ -280,20 +293,28 @@ help
       Python 3.12 + `uv sync` (as quatro aplica\u00e7\u00f5es e o cat\u00e1logo) e o venv py2.7 de campo copiado; o
       passo a passo, os aprendizados e o roteiro de retomada est\u00e3o em
       `docs/plans/bingo02-field-deployment.md`
-- [ ] Sessão fechada: recusar a sobrescrita do **arquivo** na própria cadeia, não só a linha nova no
+- [x] Sessão fechada: recusar a sobrescrita do **arquivo** na própria cadeia, não só a linha nova no
       banco — o caminho do SDHDF é determinístico, então a segunda execução sobrescreve o arquivo cujo
-      hash o catálogo travou (e `verify` passa a acusar `mismatch`). Prever uma saída deliberada
-      (`--force`/`--append`) para quem sabe o que está fazendo — é a outra face do item da observação
-      aberta (abaixo): um recusa a sobrescrita, o outro abre o caminho de acrescentar
+      hash o catálogo travou (e `verify` passa a acusar `mismatch`). **Feito em 2026-09-21**: o sink
+      consulta o catálogo e **recusa** (status **4**, nada é escrito) quando o arquivo pertence a um
+      run fechado já registrado; `--append` acrescenta a passada ao mesmo arquivo (as integrações que
+      já estão nele ficam, e a contagem do band passa a somá-las) e `--force` começa de novo por cima,
+      ambos deliberados e mutuamente exclusivos. É a outra face do item da observação aberta
+      (abaixo): um recusa a sobrescrita, o outro abre o caminho de acrescentar
 - [ ] Observação explicitamente **aberta**: manter o run aberto entre execuções e acrescentar passes ao
       mesmo SDHDF (uma calibração hot/cold não é obtida ao mesmo tempo que o céu). O modelo do catálogo
       já prevê `run_pass` como série e o *append* forçado (ADR-0011 §14); falta o caminho de uso —
       inclui um **manifesto de observação composto por partes** que param e podem ser continuadas com
       `--resume` (arquivo e registro gravados **sem** fechar o run), que é o caso de uma observação de
       céu seguida de uma calibração hot/cold com operações manuais no meio
-- [ ] Docs: esclarecer **quem spawna o cliente SPEAD** e o vocabulário das camadas — `uirapuru_acquire`
-      é um pacote com `skarab/` (py2.7, fala com a placa) e `receiver/` (py3, cliente SPEAD, spawnado
-      pelo orquestrador via launcher); `docs/api/index.md` descreve as duas numa linha só
+- [x] Docs: esclarecer **quem spawna o cliente SPEAD** e o vocabulário das camadas —
+      `uirapuru_acquire` é um pacote com `skarab/` (py2.7, fala com a placa) e `receiver/`
+      (py3, cliente SPEAD, spawnado pelo orquestrador via launcher); `docs/api/index.md`
+      descreve as duas numa linha só
+      → **feito em 2026-09-21**: `docs/api/index.md` ganhou a seção “as duas camadas do
+      `uirapuru_acquire` (quem inicia quem)”, com a tabela camada × runtime × quem spawna, e
+      o runbook de aquisição passou a listar os diagnósticos novos (0 quadros → status 3,
+      arquivo já registrado → status 4, interpretador da placa)
 - [x] Testes reais na bingo-02 a partir de `/share/uirapuru` — pré-voo
       → `skarab stats` contra a placa real funcionou: `exit 0`, `status ok`, `acc_cnt`
       `113213129 -> 113214232` com `stream.running = true` (o ADC está configurado e o design
