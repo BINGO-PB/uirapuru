@@ -37,7 +37,17 @@ def write_metadata(path: Path) -> Path:
         "receiver": {"RECEIVER_NAME": "UIRAPURU_REC_01", "DIAGRAM_FILE": "d.png"},
         "telescope": {"TELESCOPE_TYPE": "transit"},
         "beam": {"LABEL": "beam_0", "ALT": 0.0, "AZ": 0.0},
-        "band": {"LABEL": "band_0", "NUMBER_OF_CHANNELS": 1500},
+        # the decimation-8 design's grid: 1024 channels of 375 MHz centred on
+        # 1120 MHz. ``CHANNEL_WIDTH`` is declared in kHz by the schema.
+        "band": {
+            "LABEL": "band",
+            "CENTRE_FREQUENCY": 1120.0,
+            "LOW_FREQUENCY": 932.5,
+            "HIGH_FREQUENCY": 1307.5,
+            "NUMBER_OF_CHANNELS": 1024,
+            "NUMBER_OF_POLARISATIONS": 1,
+            "CHANNEL_WIDTH": 366.2109375,
+        },
     }
     path.write_text(json.dumps(metadata))
     return path

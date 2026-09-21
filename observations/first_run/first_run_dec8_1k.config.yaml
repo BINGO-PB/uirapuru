@@ -84,8 +84,10 @@ spead:
 # --- Registradores de runtime -------------------------------------------------
 # Aplicados a todas as SKARABs; nomes ausentes no design são ignorados com aviso.
 registers:
-  acc_len: 100            # nº de vetores acumulados entre dumps (validado em 2026-09-20:
-                          # com 366210 o dump leva ~98 s e a sessao nao ve pacotes)
+  acc_len: 366210         # nº de vetores acumulados entre dumps = 1,000 dump/s
+                          # (medido 2026-09-21: a 100 eram 3667 dump/s = 0,3 ms;
+                          # 366210 é o default do script do INPE e dá integrações
+                          # de 1,0 s = 7200 linhas de 4 KB em 2 h)
   fft_shift: 1023         # deslocamento do FFT (escala)
   shift: 0
 

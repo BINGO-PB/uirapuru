@@ -80,6 +80,7 @@ nav:
       - ADR-0007 Skarab control: adr/0007-skarab-control.md
       - ADR-0010 SPEAD acquisition path: adr/0010-spead-acquisition-path.md
       - ADR-0011 Catalog data model: adr/0011-catalog-data-model.md
+      - ADR-0012 SDHDF metadata contract: adr/0012-sdhdf-metadata-contract.md
   - Plans:
       - Estado do ecossistema de controle: plans/uirapuru_control_status.md
       - Controle da SKARAB (fases): plans/skarab_control.md

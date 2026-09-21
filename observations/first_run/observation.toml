@@ -19,7 +19,7 @@ version = "1.0"
 # run, and the SDHDF path is deterministic (`<output_dir>/<name>.hdf`). The
 # rehearsal of this plan ran as `first_run`; the hardware runs carry their own
 # name so neither overwrites the other's file.
-name = "first_run_hw_3"
+name = "gnss_2h"
 # relative to the repository root: the products of this observation stay with
 # the observation, not in a shared directory
 output_dir = "observations/first_run/products"
@@ -36,10 +36,21 @@ spead_host = "10.10.20.1"
 # dest_port: the port the receiver binds, written into the design's registers
 spead_port = 8512
 upload_fpg = false                    # the board already runs this design (see README)
+# Which product of the payload item 0x1800 becomes the spectrum. The design
+# carries four products per channel, so 'flat' (the wire words) would mix them
+# into the channel axis -- measured 2026-09-21. In this setup ADC channel 0 is
+# the polarisation and channel 1 is a 50 ohm load, so 'xx' is the sky and 'yy'
+# is the load reference of the same band.
+payload_projection = "xx"
 
 # --- control plane runtime ---------------------------------------------------
 [control]
 verbose = false
+# /var/lib/uirapuru e /var/log/uirapuru (os defaults) nao sao gravaveis na
+# bingo-02 sem root: sem o estado persistido nao ha guarda de instancia unica
+# nem recuperacao de sessao interrompida -- o que uma corrida longa precisa.
+state_path = "data/control_state.json"
+log_dir = "/tmp/uirapuru_logs"
 
 [scheduler]
 poll_interval_s = 0.5
@@ -90,20 +101,23 @@ timeout_s = 300.0
 # --- the observing series (one SDHDF file holds them all) --------------------
 [[observations]]
 id = "01"
-name = "first_run_sky"
+name = "gnss_2h_sky"
 mode = "sky"                          # sky -> astronomy_data
-duration_s = 30.0
-description = "First light: drift scan over the HI band with the decimation-8 design"
+# 2 h de integrações de 1 s (acc_len 366210 no profile): 7200 linhas de 4 KB =
+# 29,5 MB. Os marcadores de frequência são as faixas GNSS dentro da banda:
+# GPS L2 1227,60 MHz, GLONASS L2 ~1246 MHz, Galileo E5b/BeiDou B2 1207,14 MHz.
+duration_s = 7200.0
+description = "GNSS-marked 2 h drift scan over the HI band (decimation-8 design)"
 
 [observations.mezzanine]
 decimation = 8
-integration = 1
-n_fft = 4096
+integration = 1                       # 1 s de integração (acc_len 366210, medido)
+n_fft = 1024
 
 [[observations.channels]]
 id = "01"
 centre_frequency_mhz = 1120.0         # the design's DDC centre
-bandwidth_mhz = 0.1866
+bandwidth_mhz = 0.3662109375          # 375 MHz / 1024 canais (medido)
 
 # --- SDHDF metadata that cannot be derived from the observations --------------
 # The groups below land in the SDHDF file; observation_metadata.json next to
@@ -116,11 +130,15 @@ PROJECT_PI = "BINGO Collaboration"
 
 [metadata.observation]
 OBSERVER = "lbarosi"
+# OBSERVATION_TYPE e `|S4` no schema bingo-1.0 (valores previstos: TRACK/SCAN),
+# entao "DRIFT-SCAN" chega truncado ao arquivo ("DRIF") ate o BINGO_SDHDF
+# alargar o campo. Nao e um valor valido no schema hoje: ver a spec na memoria.
 OBSERVATION_TYPE = "DRIFT-SCAN"
 INSTRUMENT = "UIRAPURU"
 RECEIVER = "UIRAPURU_REC_01"
 TELESCOPE = "UIRAPURU"
 PROJECT_ID = "BS-001"
+PROJECT_DESCRIPTION = "Uirapuru drift scan over the composite (H+V)/sqrt(2) channel of UIRAPURU_REC_01"
 NUMBER_OF_BEAMS = 1
 
 [metadata.instrument]
@@ -128,10 +146,21 @@ NAME = "backend-01"
 MODEL = "Skarab"
 CONNECTION_TYPE = "40GbE"
 BITSTREAM_NAME = "first_run_dec8_1k.fpg"
+BITSTREAM_HASH = "7548f6d75e1ffaeca5c20238e9b0b5733811bcf640c8715113da9a5a67f305c8"
+FFT_LENGTH = 1024                     # canais espectrais da FFT do design
+CHANNEL_BANDWIDTH = 366210.9375       # Hz: o schema declara ESTE campo em Hz
 
 [metadata.receiver]
 RECEIVER_NAME = "UIRAPURU_REC_01"
-DIAGRAM_FILE = "UIRAPURU_REC_01.png"
+# Um unico canal vai ao backend: o braco SOMA do hibrido de 4 portas
+# (HH + VV) -> LNAs -> filtro 980-1260 -> SKARAB. O braco (HH - VV) esta
+# terminado ("Closed"). O canal gravado e, portanto, uma fonte COMPOSTA
+# (pol linear a 45 graus), nao H nem V: o campo de tipo de polarizacao do
+# schema (I/Q/U/V/RR/LL/XX/YY) nao descreve isso -- ver a spec do BINGO_SDHDF.
+NUMBER_OF_FEEDS = 1
+NUMBER_OF_POLARISATIONS = 1
+DIAGRAM_FILE = "UIRAPURU_REC_01.mmd"
+DIAGRAM_HASH = "607c6f0773f759ec1c25a54643105099144ae7c1a4f941348d67a846445a9b6e"
 
 [metadata.telescope]
 TELESCOPE_TYPE = "transit"
@@ -142,5 +171,11 @@ ALT = 0.0
 AZ = 0.0
 
 [metadata.band]
-LABEL = "band_0"
+LABEL = "band"                        # |S4: "band_0" nao cabe
+CENTRE_FREQUENCY = 1120.0             # MHz: o LO do DDC (o notch do espectro)
+LOW_FREQUENCY = 932.5                 # 1120 - 187,5 (375 MHz / 1024 canais)
+HIGH_FREQUENCY = 1307.5
 NUMBER_OF_CHANNELS = 1024
+NUMBER_OF_POLARISATIONS = 1           # o backend entrega um produto (xx)
+CHANNEL_WIDTH = 366.2109375           # kHz, unidade declarada pelo schema
+REQUESTED_INTEGRATION_TIME = 1.0      # s: acc_len 366210 = 1,000 dump/s (medido)

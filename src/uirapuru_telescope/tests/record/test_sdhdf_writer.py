@@ -9,9 +9,12 @@ the run, its pass and the hashed product in the telescope catalog.
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+import pytest
 from bingo_sdhdf import factory as sdhdf_factory
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
 from uirapuru_catalog.application.hashing import sha256_file, sha256_text
@@ -77,6 +80,91 @@ def test_sink_without_registrar(tmp_path: Path, metadata_file: Path) -> None:
     assert result.registered is False
     assert result.run_id is None
     assert result.registration_error is None
+
+
+def test_sink_fills_the_facts_only_known_at_the_end(tmp_path: Path, metadata_file: Path) -> None:
+    """``UTC_END``, the counts, the integration time and the versions land.
+
+    The engine fills the file from the observation metadata when it creates it;
+    everything the observation only knows at the end has to be written on close
+    or the file keeps the schema's ``None``/zero defaults.
+    """
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=1024)
+    for index in range(4):
+        sink.add_frame(index, 1000.0 + 2.0 * index, np.ones(1024, dtype="<f4"))
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    header = np.asarray(document.find("metadata/primary_header").data)[0]
+    assert header["UTC_END"].decode() != "None"
+
+    band = np.asarray(document.find("beam_0/metadata/band_parameters").data)[0]
+    assert int(band["NUMBER_OF_INTEGRATIONS"]) == 4
+    assert int(band["PARTIAL_NUMBER_OF_INTEGRATIONS"]) == 0
+    assert int(band["NUMBER_OF_CHANNELS"]) == 1024
+
+    observed = np.asarray(document.find("beam_0/band_0/metadata/observation_parameters").data)[0]
+    assert observed["UTC"].decode() != "None"
+    assert float(observed["INTEGRATION_TIME"]) == pytest.approx(2.0)
+
+    controller = np.asarray(document.find("configuration/controller_configuration").data)[0]
+    assert controller["ACQUISITION_SOFTWARE_NAME"].decode() == "uirapuru_telescope"
+
+    versions = np.asarray(document.find("metadata/software_versions").data)
+    assert "uirapuru_record" in {row["PROCESS"].decode() for row in versions}
+    assert "bingo_sdhdf" in {row["PROCESS"].decode() for row in versions}
+
+
+def test_integration_time_follows_the_session_clock(tmp_path: Path, metadata_file: Path) -> None:
+    """A session long enough to measure is timed by its own clock.
+
+    The SPEAD tick scale of this design is unresolved (the ticks advance
+    ~12.5e6/s while ``ts_scale`` says 32768), so the frames' own timestamps are
+    only a fallback: what the product reports is the cadence the observation
+    actually had.
+    """
+    output = tmp_path / "obs.hdf"
+    # the sink takes UTC_START from the metadata at its first flush, and the
+    # engine refuses to invent a start: back-date it to get a session long
+    # enough (20 s) for the clock to be the better measure
+    metadata = json.loads(metadata_file.read_text())
+    metadata["observation"]["UTC_START"] = (datetime.now(UTC) - timedelta(seconds=20)).strftime(
+        "%Y-%m-%dT%H:%M:%S"
+    )
+    started = tmp_path / "backdated.json"
+    started.write_text(json.dumps(metadata))
+    sink = SdhdfRecordSink(output, started, nchannels=1024)
+    for index in range(10):
+        # frames 1 s apart by their own clock, inside a session lasting 20 s
+        sink.add_frame(index, 1000.0 + index, np.ones(1024, dtype="<f4"))
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    observed = np.asarray(document.find("beam_0/band_0/metadata/observation_parameters").data)[0]
+    assert float(observed["INTEGRATION_TIME"]) == pytest.approx(2.0, abs=0.3)
+
+
+def test_frequency_axis_is_the_design_grid(tmp_path: Path, metadata_file: Path) -> None:
+    """The axis is the real FFT grid, not a range invented by the writer.
+
+    375 MHz over 1024 channels, centred on the DDC's 1120 MHz: 366.21 kHz per
+    channel, symmetric about the centre (the spectrum's own mirror axis).
+    """
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=1024)
+    sink.add_frame(0, 1.0, np.ones(1024, dtype="<f4"))
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    frequency = np.asarray(document.find("beam_0/band_0/astronomy_data/frequency").data)
+    assert frequency.shape == (1, 1024)
+    axis = frequency[0].astype("f8")
+    half = 511.5 * 375.0 / 1024.0
+    assert axis[0] == pytest.approx(1120.0 - half, abs=1e-3)
+    assert axis[-1] == pytest.approx(1120.0 + half, abs=1e-3)
+    assert np.allclose(axis[1:] - axis[:-1], 375.0 / 1024.0, atol=1e-4)
+    assert (axis + axis[::-1]).mean() == pytest.approx(2.0 * 1120.0, abs=1e-2)
 
 
 class _BrokenRegistrar:

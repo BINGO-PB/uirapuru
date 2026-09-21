@@ -15,8 +15,10 @@ written.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import socket
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,6 +41,81 @@ _CALIBRATOR_DATA_PATH = "beam_0/band_0/calibrator_data/data"
 _ASTRONOMY_FREQ_PATH = "beam_0/band_0/astronomy_data/frequency"
 _CALIBRATOR_FREQ_PATH = "beam_0/band_0/calibrator_data/frequency"
 _PRIMARY_HEADER_PATH = "metadata/primary_header"
+_BAND_PARAMETERS_PATH = "beam_0/metadata/band_parameters"
+_OBSERVATION_PARAMETERS_PATH = "beam_0/band_0/metadata/observation_parameters"
+_CONTROLLER_CONFIGURATION_PATH = "configuration/controller_configuration"
+_SOFTWARE_VERSIONS_PATH = "metadata/software_versions"
+
+#: the decimation-8 design's grid (centre MHz, width MHz): used when the
+#: observation metadata does not describe the band, so the axis is never made up
+_DEFAULT_BAND_MHZ = (1120.0, 375.0)
+
+#: distributions recorded in ``metadata/software_versions``, as (process, package)
+_SOFTWARE_DISTRIBUTIONS = (
+    ("uirapuru_record", "uirapuru-record"),
+    ("uirapuru_acquire", "uirapuru-acquire"),
+    ("uirapuru_control", "uirapuru-control"),
+    ("uirapuru_orchestrator", "uirapuru-orchestrator"),
+    ("bingo_sdhdf", "bingo-sdhdf"),
+)
+
+
+def _distribution_version(distribution: str) -> str:
+    """Installed version of ``distribution``, or ``"unknown"``."""
+    try:
+        return importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _software_rows() -> list[dict[str, object]]:
+    """One ``metadata/software_versions`` row per distribution in the pipeline."""
+    return [
+        {
+            "PROCESS": process,
+            "SOFTWARE": distribution,
+            "SOFTWARE_VERSION": _distribution_version(distribution),
+        }
+        for process, distribution in _SOFTWARE_DISTRIBUTIONS
+    ]
+
+
+def _set_row_values(document, path: str, values: Mapping[str, object]) -> None:
+    """Write ``values`` into row 0 of the table at ``path``.
+
+    Fields the schema does not declare are ignored -- the schema stays the
+    source of truth -- and each value is coerced with the engine's own rule, so
+    a timestamp lands as the ``|S19`` bytes the table expects. A table with no
+    rows yet is left alone: the engine owns its shape.
+    """
+    node = document.find(path)
+    if node is None:
+        return
+    rows = np.asarray(node.data)
+    if rows.size == 0:
+        return
+    for name, value in values.items():
+        if name in rows.dtype.names:
+            rows[name] = coerce_value(value, rows.dtype[name])
+    node.data = rows
+    node.shape = tuple(rows.shape)
+
+
+def _append_rows(document, path: str, values: Sequence[Mapping[str, object]]) -> None:
+    """Append rows to a table that starts empty (``software_versions``)."""
+    node = document.find(path)
+    if node is None:
+        return
+    current = np.asarray(node.data)
+    array = np.zeros(len(current) + len(values), dtype=current.dtype)
+    if current.size:
+        array[: len(current)] = current
+    for offset, row in enumerate(values, start=len(current)):
+        for name, value in row.items():
+            if name in array.dtype.names:
+                array[offset][name] = coerce_value(value, array.dtype[name])
+    node.data = array
+    node.shape = tuple(array.shape)
 
 
 def _mark_calibration(document, calibration: bool) -> None:
@@ -77,6 +154,13 @@ def _parse_dt(text: str) -> datetime:
     if value.tzinfo is not None:
         value = value.astimezone(UTC).replace(tzinfo=None)
     return value
+
+
+def _as_float(value: object) -> float:
+    """``value`` as a float, or ``0.0`` when it is absent or not numeric."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0.0
+    return float(value)
 
 
 class SdhdfRecordSink:
@@ -120,6 +204,7 @@ class SdhdfRecordSink:
         self._chunks = 0
         self._initialized = False
         self._start: str | None = None
+        self._metadata: dict[str, object] | None = None
 
     def add_frame(self, acc_n: int, timestamp: float, spectrum: np.ndarray) -> None:
         self._frames.append((acc_n, timestamp, np.asarray(spectrum, dtype="<f4")))
@@ -163,10 +248,107 @@ class SdhdfRecordSink:
     def close(self) -> SinkResult:
         if len(self._frames) > self._flushed_count or not self._initialized:
             self.flush()
+        self._finalize_metadata()
         report = sdhdf_factory.validate_sdhdf(self._output, version="bingo-1.0")
         if self._log is not None:
             self._log.info("SDHDF valid: %s (%d issues)", report.ok, len(report.errors))
         return self._finalize(report.ok)
+
+    def _finalize_metadata(self) -> None:
+        """Write the facts that only exist once the observation is over.
+
+        ``UTC_END``, the integration counts, the measured integration time, the
+        software identity and the ``software_versions`` rows are all runtime
+        facts: the engine fills the file from the observation metadata when it
+        creates it, so they are written here -- after the last flush -- in a
+        single pass over the file.
+        """
+        if not self._output.is_file():
+            return
+        document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
+        started, ended = self._start or _now_utc(), _now_utc()
+        _set_row_values(document, _PRIMARY_HEADER_PATH, {"UTC_END": ended})
+        _set_row_values(
+            document,
+            _BAND_PARAMETERS_PATH,
+            {
+                "NUMBER_OF_INTEGRATIONS": len(self._frames),
+                "PARTIAL_NUMBER_OF_INTEGRATIONS": 0,
+            },
+        )
+        _set_row_values(
+            document,
+            _OBSERVATION_PARAMETERS_PATH,
+            {"UTC": started, "INTEGRATION_TIME": self._integration_time(started, ended)},
+        )
+        _set_row_values(
+            document,
+            _CONTROLLER_CONFIGURATION_PATH,
+            {
+                "ACQUISITION_SOFTWARE_NAME": "uirapuru_telescope",
+                "ACQUISITION_SOFTWARE_VERSION": _distribution_version("uirapuru-record"),
+            },
+        )
+        _append_rows(document, _SOFTWARE_VERSIONS_PATH, _software_rows())
+        sdhdf_factory.write_sdhdf(document, self._output)
+
+    def _integration_time(self, started: str, ended: str) -> float:
+        """Measured integration time in seconds: the cadence of the session.
+
+        The frames carry the SPEAD heap clock, but this design's tick scale is
+        unresolved -- the ticks advance ~12.5e6 per second while ``ts_scale``
+        says 32768 -- so they cannot be trusted for the cadence. The wall clock
+        can: ``UTC_END - UTC_START`` over the number of frames is the cadence the
+        board delivered, and it converges as the session gets longer. The
+        frames' own spacing is used only when the session is too short for that,
+        and a disagreement between the two is reported instead of swallowed.
+        """
+        stamps = np.asarray([stamp for _acc, stamp, _spectrum in self._frames], dtype="f8")
+        spacing = float(np.median(np.diff(np.sort(stamps)))) if stamps.size > 1 else 0.0
+        elapsed = (_parse_dt(ended) - _parse_dt(started)).total_seconds()
+        if not stamps.size or elapsed <= 1.0:
+            return spacing
+        measured = elapsed / stamps.size
+        if spacing and self._log is not None:
+            drift = abs(measured - spacing) / max(measured, spacing)
+            if drift > 0.2:
+                message = (
+                    f"the frames' own spacing ({spacing:.3f} s) disagrees with the "
+                    f"session clock ({measured:.3f} s): the SPEAD timestamp scale "
+                    "is not resolved, the wall clock is used"
+                )
+                self._log.warning(message)
+        return measured
+
+    def _frequency_axis(self) -> np.ndarray:
+        """The band's channel grid in MHz, symmetric about the band centre.
+
+        The spectrum is an FFT grid whose centre is the DDC's local oscillator,
+        so the channel centres are symmetric about ``CENTRE_FREQUENCY`` with a
+        spacing of ``CHANNEL_WIDTH`` (declared in kHz by the schema) over
+        ``NUMBER_OF_CHANNELS`` channels. A channel count that disagrees with
+        ``nchannels`` is a contract violation worth shouting about: the band's
+        flags/weights are sized by the metadata, the data by this object.
+        """
+        band = self._metadata.get("band") if self._metadata else None
+        band = band if isinstance(band, dict) else {}
+        centre = _as_float(band.get("CENTRE_FREQUENCY")) or _DEFAULT_BAND_MHZ[0]
+        declared = _as_float(band.get("NUMBER_OF_CHANNELS"))
+        if declared and int(declared) != self._nchannels and self._log is not None:
+            message = (
+                f"observation metadata declares {int(declared)} channels but the "
+                f"receiver writes {self._nchannels}: the band's flags/weights "
+                "and the frequency axis will disagree"
+            )
+            self._log.warning(message)
+        width = _as_float(band.get("CHANNEL_WIDTH")) * self._nchannels / 1000.0
+        if not width:
+            low = _as_float(band.get("LOW_FREQUENCY"))
+            high = _as_float(band.get("HIGH_FREQUENCY"))
+            width = high - low if high > low else 0.0
+        step = (width or _DEFAULT_BAND_MHZ[1]) / self._nchannels
+        offsets = np.arange(self._nchannels, dtype="f8") - (self._nchannels - 1) / 2.0
+        return (centre + offsets * step).astype("<f4")
 
     def _finalize(self, valid: bool) -> SinkResult:
         """Register the run, never letting a catalog failure undo the file."""
@@ -212,10 +394,15 @@ class SdhdfRecordSink:
         self._initialized = True
 
     def _load_metadata(self) -> dict[str, object]:
-        data = json.loads(self._metadata_path.read_text())
-        if not isinstance(data, dict):
-            raise ValueError(f"{self._metadata_path}: observation metadata must be a JSON object")
-        return data
+        """The observation metadata, read once and kept for the band's grid."""
+        if self._metadata is None:
+            data = json.loads(self._metadata_path.read_text())
+            if not isinstance(data, dict):
+                raise ValueError(
+                    f"{self._metadata_path}: observation metadata must be a JSON object"
+                )
+            self._metadata = data
+        return self._metadata
 
     def _write_waterfall_into(self, document) -> None:
         n = len(self._frames)
@@ -228,9 +415,8 @@ class SdhdfRecordSink:
         data_node.data = waterfall
         data_node.shape = tuple(waterfall.shape)
 
-        freq_axis = np.linspace(980.0, 1260.0, self._nchannels, dtype="<f4")
         freq_node = document.find(self._freq_path)
-        freq_arr = freq_axis.reshape(1, self._nchannels)
+        freq_arr = self._frequency_axis().reshape(1, self._nchannels)
         freq_node.data = freq_arr
         freq_node.shape = tuple(freq_arr.shape)
 
