@@ -195,10 +195,10 @@ help
       → feito simulado (o mesmo caminho de código do hardware, com a placa falsa): 581 quadros
       por SPEAD, SDHDF válido `(581, 1, 1024, 1)`, run `first_run` ligado a `skarab_01` e ao modo
       `first_run_dec8_1k`, produto com hash no banco e `catalog verify` com 6 verificações ok
-- [ ] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB) — hoje bloqueada pelo
-      mezanino ADC (responde só no slot 3 com FW 1.3, e o design declara `mez=1`/exige FW 2.3):
-      sem ADC configurado o `acc_cnt` não anda e não sai pacote SPEAD. Falta subir o ambiente
-      Python 3.12 na bingo-02 (`uv sync`), descomentar o `[launcher]` do plano e rodar sem `--simulate`
+- [ ] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB) — o ambiente já está de pé
+      (uv + Python 3.12 + venv py2.7 de campo em `/share/uirapuru`), a placa está streamando (último
+      relatório real: 68 451 pacotes a 56.7 MB/s) e o bloqueio do mezanino ADC saiu do caminho; falta
+      rodar o pré-voo (`skarab stats`) e a sessão completa, e trazer os outputs reais para os docs
 - [x] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
       → `src/uirapuru_telescope/notebooks/00_observation.ipynb`: o plano e o device profile, o
       pré-voo (`stats`, `acquire --dry-run`) e as propriedades da SKARAB, a execução
@@ -206,3 +206,24 @@ help
       + potência total e as consultas ao catálogo (run, pass, produto, modo e artefatos).
       Validado de ponta a ponta com o run simulado; versionado **sem outputs**, porque o log da
       cadeia ecoa a DSN do banco
+- [x] Publicar o repositório na organização BINGO-PB
+      → `BINGO-PB/uirapuru` (privado, como os demais da organiza\u00e7\u00e3o), `main` publicado; o repo local
+      ganhou o remote `origin` (`git@github.com:BINGO-PB/uirapuru.git`)
+- [x] Copiar o projeto para a bingo-02 via `/share/share-bingo02`
+      → `/share/uirapuru` na bingo-02 (verificado por `git status` limpo do lado de lá), com `uv` +
+      Python 3.12 + `uv sync` (as quatro aplica\u00e7\u00f5es e o cat\u00e1logo) e o venv py2.7 de campo copiado; o
+      passo a passo, os aprendizados e o roteiro de retomada est\u00e3o em
+      `docs/plans/bingo02-field-deployment.md`
+- [ ] Sessão fechada: recusar a sobrescrita do **arquivo** na própria cadeia, não só a linha nova no
+      banco — o caminho do SDHDF é determinístico, então a segunda execução sobrescreve o arquivo cujo
+      hash o catálogo travou (e `verify` passa a acusar `mismatch`). Prever uma saída deliberada
+      (`--force`/`--append`) para quem sabe o que está fazendo
+- [ ] Observação explicitamente **aberta**: manter o run aberto entre execuções e acrescentar passes ao
+      mesmo SDHDF (uma calibração hot/cold não é obtida ao mesmo tempo que o céu). O modelo do catálogo
+      já prevê `run_pass` como série e o *append* forçado (ADR-0011 §14); falta o caminho de uso
+- [ ] Docs: esclarecer **quem spawna o cliente SPEAD** e o vocabulário das camadas — `uirapuru_acquire`
+      é um pacote com `skarab/` (py2.7, fala com a placa) e `receiver/` (py3, cliente SPEAD, spawnado
+      pelo orquestrador via launcher); `docs/api/index.md` descreve as duas numa linha só
+- [ ] Testes reais na bingo-02 a partir de `/share/uirapuru` + **outputs reais nos docs**: rodar
+      `skarab stats`, `skarab acquire --dry-run` e a sessão completa com o bitstream
+      `observations/first_run/first_run_dec8_1k.fpg`
