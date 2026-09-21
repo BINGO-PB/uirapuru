@@ -18,6 +18,7 @@ finalize the SDHDF file.
 from __future__ import annotations
 
 import signal
+import socket
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -33,24 +34,49 @@ class Orchestrator:
     control_cmd: list[str] | None = None
     settle: float = 0.5
     log = None
+    #: UDP ports the consumers bind. A consumer has to be *listening* before
+    #: its producer starts: the recorder builds its catalog link and creates
+    #: the SDHDF file before it binds, so a blind delay either drops the first
+    #: seconds of every observation or, if the stop arrives meanwhile, loses
+    #: the whole recording.
+    bind_port: int = 0
+    spead_port: int = 0
+    #: how long a consumer may take to bind before the chain gives up
+    startup_timeout_s: float = 30.0
     processes: list[tuple[str, subprocess.Popen]] = field(default_factory=list, init=False)
 
-    def _chain(self) -> list[tuple[str, list[str]]]:
-        """Processors in data-flow order: consumer first, producer last."""
-        chain = [("record", self.record_cmd)]
+    def _chain(self) -> list[tuple[str, list[str], int]]:
+        """Processors in data-flow order, with the port each must hold.
+
+        Consumer first, producer last; the third element is the UDP port the
+        process has to be listening on before the next one starts (0 = the
+        process does not receive, so there is nothing to wait for).
+        """
+        chain = [("record", self.record_cmd, self.bind_port)]
         if self.acquire_cmd:
-            chain.append(("acquire", self.acquire_cmd))
+            chain.append(("acquire", self.acquire_cmd, self.spead_port))
         if self.control_cmd:
-            chain.append(("control", self.control_cmd))
+            chain.append(("control", self.control_cmd, 0))
         return chain
 
     def run(self, duration: float | None = None, stop_event: Event | None = None) -> int:
         """Start the chain and return the producer (control) exit code."""
-        for name, cmd in self._chain():
+        for name, cmd, ready_port in self._chain():
             if self.log is not None:
                 self.log.info("starting %s: %s", name, " ".join(cmd))
-            self.processes.append((name, subprocess.Popen(cmd)))
-            time.sleep(self.settle)  # let the consumer bind its socket
+            process = subprocess.Popen(cmd)
+            self.processes.append((name, process))
+            time.sleep(self.settle)  # let the process start (and fail fast)
+            if ready_port and not self._wait_listening(process, ready_port):
+                if self.log is not None:
+                    self.log.error(
+                        "%s never listened on udp/%d (timeout %.0fs): stopping the chain",
+                        name,
+                        ready_port,
+                        self.startup_timeout_s,
+                    )
+                self.stop()
+                return 1
 
         producer = next((proc for name, proc in self.processes if name != "record"), None)
         deadline = time.time() + duration if duration else None
@@ -76,6 +102,26 @@ class Orchestrator:
             if self.log is not None:
                 self.log.info("stopping %s", name)
             self._terminate(process)
+
+    def _wait_listening(self, process: subprocess.Popen, port: int) -> bool:
+        """Wait until ``process`` holds ``port``; ``False`` if it exits first.
+
+        The probe is itself a bind: while the child holds the port this bind
+        fails with ``EADDRINUSE``, so a bind that *succeeds* means nobody is
+        listening yet. It costs nothing and needs no cooperation from the
+        child, which is what makes it usable on the Python 2.7 controller too.
+        """
+        deadline = time.monotonic() + self.startup_timeout_s
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                return False
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                try:
+                    probe.bind(("127.0.0.1", port))
+                except OSError:
+                    return True
+            time.sleep(0.05)
+        return False
 
     @staticmethod
     def _terminate(process: subprocess.Popen) -> None:

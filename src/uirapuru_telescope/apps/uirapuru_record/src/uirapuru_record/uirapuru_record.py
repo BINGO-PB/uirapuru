@@ -156,6 +156,21 @@ def _build_registrar(
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    # The stop handlers are installed before anything slow. Building the
+    # catalog registrar takes seconds (engine + schema provisioning) and
+    # creating the SDHDF file takes a moment too; a SIGTERM arriving in that
+    # window would otherwise hit the default action and kill the process with
+    # no output and no file -- a recording lost without a trace. With the
+    # handler in place the request is remembered and honoured as soon as the
+    # sink exists.
+    stop_event = threading.Event()
+
+    def on_signal(signum, frame):
+        stop_event.set()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
     file_cfg: dict[str, dict[str, object]] = {}
     if args.config:
         file_cfg = load_config(args.config)
@@ -230,14 +245,6 @@ def main(argv: list[str] | None = None) -> int:
         compression=str(cfg["compression"]) if cfg.get("compression") else None,
         log=log,
     )
-
-    stop_event = threading.Event()
-
-    def on_signal(signum, frame):
-        stop_event.set()
-
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGINT, on_signal)
 
     # the unix transport addresses the controller by socket path
     bind_host = str(cfg.get("unix_socket") or cfg.get("bind_host") or "127.0.0.1")

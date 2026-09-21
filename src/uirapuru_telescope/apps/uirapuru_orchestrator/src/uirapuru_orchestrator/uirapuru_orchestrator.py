@@ -123,6 +123,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Record: flush + history line every N frames",
     )
     parser.add_argument("--compression", default=None, help="SDHDF data filter, e.g. gzip")
+    parser.add_argument(
+        "--startup-timeout",
+        type=float,
+        default=30.0,
+        help=(
+            "How long a consumer may take to bind its port before the chain gives "
+            "up: the recorder builds the catalog link and creates the SDHDF file "
+            "before it listens, and starting the board earlier would drop those "
+            "frames"
+        ),
+    )
     return parser
 
 
@@ -250,7 +261,18 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
 
-    orchestrator = Orchestrator(record_cmd, acquire_cmd, control_cmd)
+    orchestrator = Orchestrator(
+        record_cmd,
+        acquire_cmd,
+        control_cmd,
+        # who has to be listening before the next process starts: the recorder
+        # receives the stream (from the receiver, or from the board in bram
+        # mode), the receiver receives the SPEAD stream from the board. With
+        # the unix transport there is no UDP port to probe.
+        bind_port=0 if args.transport == "unix" else args.bind_port,
+        spead_port=args.spead_port if args.mode == "spead" else 0,
+        startup_timeout_s=args.startup_timeout,
+    )
     return orchestrator.run(duration=args.duration + 2.0, stop_event=stop_event)
 
 

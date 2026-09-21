@@ -1,0 +1,89 @@
+"""src/uirapuru_telescope/tests/record/test_record_startup.py
+
+The recorder's start-up contract: the stop handlers are installed **before**
+the slow part.
+
+Connecting to the catalog (engine + schema provisioning) and creating the
+SDHDF file take seconds on the first run of a database. A ``SIGTERM`` arriving
+in that window used to hit the default action: the process died with no output
+and no file, losing the recording without a trace.
+
+# BINGO Collaboration
+# @BINGO-PB
+"""
+
+from __future__ import annotations
+
+import json
+import signal
+from pathlib import Path
+
+import uirapuru_record.uirapuru_record as record
+
+
+def _metadata(tmp_path: Path) -> Path:
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps({"observation": {"OBSERVER": "operator"}}))
+    return path
+
+
+def test_stop_handlers_exist_before_the_catalog_is_built(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """The handler is in place by the time the slow work starts."""
+    seen: dict[str, object] = {}
+
+    def fake_registrar(cfg: dict[str, object], *, log: object = None) -> tuple[None, str]:
+        seen["handler"] = signal.getsignal(signal.SIGTERM)
+        return None, "stub"
+
+    monkeypatch.setattr(record, "_build_registrar", fake_registrar)  # type: ignore[attr-defined]
+
+    code = record.main(
+        [
+            "--output",
+            str(tmp_path / "obs.hdf"),
+            "--metadata",
+            str(_metadata(tmp_path)),
+            "--duration",
+            "0.5",
+            "--nchannels",
+            "64",
+        ]
+    )
+
+    assert code == 0
+    assert callable(seen["handler"]), (
+        "SIGTERM was still in its default state when the catalog was built"
+    )
+    assert (tmp_path / "obs.hdf").is_file()
+
+
+def test_a_stop_during_startup_still_writes_the_file(tmp_path: Path, monkeypatch: object) -> None:
+    """A stop requested before the sink exists is honoured, not dropped."""
+    original = record._build_registrar  # type: ignore[attr-defined]
+
+    def slow_registrar(cfg: dict[str, object], *, log: object = None) -> tuple[object, str]:
+        # the process is asked to stop while it is still starting up
+        import os
+
+        os.kill(os.getpid(), signal.SIGTERM)
+        return original(cfg, log=log)
+
+    monkeypatch.setattr(record, "_build_registrar", slow_registrar)  # type: ignore[attr-defined]
+
+    code = record.main(
+        [
+            "--output",
+            str(tmp_path / "obs.hdf"),
+            "--metadata",
+            str(_metadata(tmp_path)),
+            "--duration",
+            "5",
+            "--nchannels",
+            "64",
+        ]
+    )
+
+    assert code == 0
+    assert (tmp_path / "obs.hdf").is_file(), "the stop during startup lost the recording"

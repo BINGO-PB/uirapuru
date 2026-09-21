@@ -49,7 +49,12 @@ from uirapuru_control.domain.plan import parse_observation_plan
 from uirapuru_control.domain.states import ControlState
 from uirapuru_control.factory import build_control_stack
 
-_DURATION_S = 4.0
+#: observation duration. The scheduler counts it from before the chain is
+#: spawned, and the chain does not emit before every consumer is listening
+#: (the recorder builds its catalog link and creates the SDHDF file first), so
+#: the duration has to exceed that startup -- about 2 s here, with the catalog
+#: provisioned below -- plus enough frames to flush more than one chunk.
+_DURATION_S = 8.0
 _FLUSH = 20
 #: device profile the loopback requests name (the hardware lives in its YAML)
 _PROFILE = "uirapuru_decimation8_1k"
@@ -94,7 +99,13 @@ def _spec(
     )
     if unix_socket:
         spec = spec.model_copy(update={"transport": "unix", "unix_socket": unix_socket})
-    return spec, output, db_url or f"sqlite:///{tmp_path / 'catalog.db'}"
+    url = db_url or f"sqlite:///{tmp_path / 'catalog.db'}"
+    # A deployment provisions the catalog once; the recorder provisions it on
+    # first use, and that takes seconds (tables and views). Doing it here keeps
+    # the chain's startup short, so the assertions below are about recording
+    # frames, not about waiting for the schema.
+    SqlCatalog(url).initialize()
+    return spec, output, url
 
 
 def _sample() -> TelemetrySample:
