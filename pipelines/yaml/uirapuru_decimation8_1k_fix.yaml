@@ -15,7 +15,7 @@ firmware:
   fpg_file: uirapuru_decimation8_1k_fix.fpg
   interface_version: null
   file:
-    path: "/share/lbarosi/UIRAPURU/pipelines/fpg/uirapuru_decimation8_1k_fix.fpg"
+    path: pipelines/fpg/uirapuru_decimation8_1k_fix.fpg
     size_bytes: 3453940
     md5: f6130deab6805e2c17085dde5626eb2d
     sha256: 7548f6d75e1ffaeca5c20238e9b0b5733811bcf640c8715113da9a5a67f305c8
@@ -52,7 +52,7 @@ firmware:
       branch: null
       dirty: false
       changed_files: 0
-  generated_at: "2026-09-18 23:42:38"
+  generated_at: "2026-09-21 13:16:18"
   generator: scripts/fpg_registers_doc.py
 registers:
   acc_cnt:
@@ -404,7 +404,7 @@ registers:
     value_source: python_script
     must_define_in_python: true
 python_script:
-  path: "/share/lbarosi/UIRAPURU/pipelines/python/uirapuru_decimation8_1k.py"
+  path: pipelines/python/uirapuru_decimation8_1k.py
   variables:
     LOG:
       value: null
@@ -412,46 +412,46 @@ python_script:
       must_define_in_python: true
       symbols_needed:
         - logging
-      line: 65
+      line: 95
     ADC_YELLOW_BLOCK_TAGS:
       value: "('xps:skarab_adc4x3g_14', 'xps:skarab_adc4x3g_14_byp')"
       value_type: constant
       must_define_in_python: false
-      line: 99
+      line: 141
     NYQUIST_ZONES:
       value: null
       value_type: expression
       must_define_in_python: true
       symbols_needed:
         - sd
-      line: 100
+      line: 142
     DATA_MODES:
       value: null
       value_type: expression
       must_define_in_python: true
       symbols_needed:
         - sd
-      line: 101
+      line: 143
     GAIN_LIMITS_DB:
       value: "(-6, 15)"
       value_type: constant
       must_define_in_python: false
-      line: 102
+      line: 144
     RESAMPLER_BANDWIDTHS_MHZ:
       value: "(375.0, 320.0, 256.0)"
       value_type: constant
       must_define_in_python: false
-      line: 104
+      line: 146
     MAX_CHANNELS:
       value: 4
       value_type: constant
       must_define_in_python: false
-      line: 105
+      line: 147
     CONFIG_SUFFIX:
       value: ".config.yaml"
       value_type: constant
       must_define_in_python: false
-      line: 107
+      line: 149
     SCRIPT_NAME:
       value: null
       value_type: expression
@@ -459,15 +459,52 @@ python_script:
       symbols_needed:
         - __file__
         - os
-      line: 108
+      line: 150
+    EXIT_OK:
+      value: 0
+      value_type: constant
+      must_define_in_python: false
+      line: 152
+    EXIT_ERROR:
+      value: 1
+      value_type: constant
+      must_define_in_python: false
+      line: 153
+    EXIT_USAGE:
+      value: 2
+      value_type: constant
+      must_define_in_python: false
+      line: 154
+    ACTION_ACQUIRE:
+      value: acquire
+      value_type: constant
+      must_define_in_python: false
+      line: 157
+    ACTION_STOP:
+      value: stop
+      value_type: constant
+      must_define_in_python: false
+      line: 158
+    ACTION_STATS:
+      value: stats
+      value_type: constant
+      must_define_in_python: false
+      line: 159
+    ACTIONS:
+      value: null
+      value_type: expression
+      must_define_in_python: true
+      symbols_needed:
+        - ACTION_ACQUIRE
+      line: 160
     DEFAULT_CONFIG:
       value: null
       value_type: expression
       must_define_in_python: true
       symbols_needed:
         - collections
-      line: 110
-  dynamic_register_access: 6
+      line: 162
+  dynamic_register_access: 7
   errors: []
   analyzed_with: python3
   registers_in_fpg:
@@ -507,4 +544,5 @@ python_script:
     - NYQUIST_ZONES
     - DATA_MODES
     - SCRIPT_NAME
+    - ACTIONS
     - DEFAULT_CONFIG
