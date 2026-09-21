@@ -166,9 +166,26 @@ registers:
       então toda sessão fica nos 5 s fixos (≈360 linhas numa série de 30 min). Dar ao operador
       esse controle — um campo em `[control]` do plano — é o que falta para uma série longa
       poder ser mais silenciosa
-- [ ] `acc_len`: o YAML traz `366210`, o que dá um *dump* a cada ~98 s (a sessão não vê
-      pacotes); o valor validado é `100`. A sessão já força `SESSION_ACC_LEN=100` e
-      `settle_s=2.0` — decidir o valor definitivo do YAML
+- [x] `acc_len`: **resolvido como erro de anotação, em 2026-09-21**. A afirmação de que
+      `366210` dá um *dump* a cada ~98 s (que o `pipelines/yaml/uirapuru_decimation8_1k.config.yaml`
+      repete e este item copiou) **não se sustenta**: duas tomadas independentes de 30 min com
+      `acc_len: 366210` entregaram 1793 e 1792 amostras em ~1793 s de recepção real do
+      receptor — **1,0006 s por amostra**, que é a integração de 1 s que o profile declara.
+      O `100` é o oposto (3667 dump/s) e serve ao ensaio de taxa, não a uma observação. O que
+      fazia a cadência *parecer* 0,832 s é o defeito da marca de tempo, no item abaixo
+- [ ] 🐞 O recorder carimba o início da observação **no primeiro flush**, não no começo da
+      aquisição: com `flush_seconds = 300`, o `UTC_START` do SDHDF chega ~300 s atrasado, e
+      com ele o `UTC_END`, o `INTEGRATION_TIME`, o `t_exptime` e o `utc_start`/`utc_end` do
+      run no catálogo. Medido nas duas tomadas de 30 min de 2026-09-21: a recepção correu de
+      19:37:56,738 a 20:07:49,758 (1793 s) com 1792 quadros, mas o `metadata/history` mostra
+      o `chunk 1` (302 quadros) em 19:42:59 — exatamente o `UTC_START` gravado. O desvio é
+      **sistemático** (as duas tomadas dão +302 s e +303 s). Consequências: a referência de
+      tempo do produto científico está errada em ~5 min, o `INTEGRATION_TIME` sai 0,832 s em
+      vez de 1,000 s (é a janela truncada dividida pelo número de amostras) e o aviso do
+      ADR-0012 *the frames' own spacing (2.213 s) disagrees with the session clock (0.832 s)*
+      compara duas cifras **ambas** erradas. Correção provável: o sink capturar o instante de
+      início na própria construção (o recorder é spawnado antes do stream) em vez de no
+      primeiro flush
 - [ ] 🐞 `scripts/inpe_verify.py`: a sonda de I2C roda **antes** de inicializar o yellow
       block do ADC e pode dar "mudo" com o ADC bom (no `uirapuru_decimation8_1k.py` já foi
       movida para depois do `enable_skarab_adc_dout(False)` e virou aviso)
