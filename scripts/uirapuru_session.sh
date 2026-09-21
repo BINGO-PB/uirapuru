@@ -137,9 +137,21 @@ ACQ_RC=$(sed -n 's/.*aquisicao_rc=\([0-9]*\).*/\1/p' "$SSH_OUT" | tail -1)
 ACQ_RC=${ACQ_RC:-2}
 $SSH "grep -q escutando $MON_LOG 2>/dev/null" \
 	|| say "[aviso] o monitor nao registrou 'escutando' no log"
-# ssh cat em vez de scp: sobrevive a caminhos/permissao e nao silencia o erro
-$SSH "cat $MON_LOG 2>/dev/null" > "$MON_LOG" 2>/dev/null || true
-$SSH "cat $ACQ_LOG 2>/dev/null" > "$ACQ_LOG" 2>/dev/null || true
+# ssh cat em vez de scp: sobrevive a caminhos/permissao e nao silencia o erro.
+# O destino tem de passar por um arquivo temporario: quando a maquina que recebe
+# o stream *e* esta mesma (make session rodando na bingo-02, RX_HOST=192.168.10.1),
+# origem e destino sao o mesmo caminho e o `>` truncaria o arquivo antes do cat
+# ler -- a evidencia da aquisicao sumia entre o ssh e a leitura.
+fetch_remote() {  # fetch_remote <caminho remoto> <caminho local>
+	local source=$1 target=$2 tmp="$2.tmp.$$"
+	if $SSH "cat $source" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+		mv "$tmp" "$target"
+	else
+		rm -f "$tmp"
+	fi
+}
+fetch_remote "$MON_LOG" "$MON_LOG"
+fetch_remote "$ACQ_LOG" "$ACQ_LOG"
 [ -s "$ACQ_LOG" ] || say "[aviso] nao consegui trazer o JSON da aquisicao ($ACQ_LOG em $RX_HOST)"
 [ "$ACQ_RC" -eq 0 ] || say "[aviso] a aquisicao terminou com codigo $ACQ_RC (ver /tmp/uirapuru_acq_$STAMP.err em $RX_HOST)"
 
