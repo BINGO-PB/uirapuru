@@ -81,7 +81,12 @@ apesar de *habilitado* — se for ativado, libere o DHCP, veja §7).
 | `systemd/urapuru-nat.service` | `/etc/systemd/system/urapuru-nat.service` |
 | `urapuru-nat.sh` | `/usr/local/sbin/urapuru-nat.sh` |
 | `99-urapuru-router.conf` | `/etc/sysctl.d/99-urapuru-router.conf` |
+| `99-urapuru-40gbe.conf` | `/etc/sysctl.d/99-urapuru-40gbe.conf` (na máquina que **recebe** o stream, não no roteador) |
 | `install.sh`, `status.sh`, `list_leases.sh`, `reservations_from_leases.py`, `skarab_dhcp_renew.py` | (executados no lugar, não são copiados) |
+
+Os dois `99-*` são independentes: o `router` habilita o roteamento do papel de
+roteador desta página; o `40gbe` aumenta os buffers de socket da máquina que
+recebe o stream SPEAD (ver [Teste do stream UDP](udp-stream-test.md)).
 
 ### Estado em tempo de execução
 

@@ -200,3 +200,34 @@ The facts reach the machine that needs them through `ObservationRequest` →
   `docs/plans/e2e_notebook.md`): the exact semantics of `0x9600` relative to
   `sync_time`, the payload endianness, and the `1024 × 1` vs `1024 × 2`
   payload shape.
+
+## Amendment (2026-09-21): the receiver reads the datagrams itself
+
+The first hardware session of `first_run` recorded **0 frames** and 89 000
+`dropped incomplete heap` lines. The measurement behind that (a real capture,
+now versioned as `src/uirapuru_telescope/tests/acquire/data/
+inaf_2026-09-21_20pkts.bin`) says why:
+
+| What the board sends | Value |
+|---|---|
+| Packets per heap | exactly 2, payload offsets `0` and `8192` |
+| Payload per heap | `16384` B = 1024 channels x 4 products x 4 B |
+| `0x8002` the firmware declares | `524288` B |
+
+So every heap is *incomplete* by the sender's own declaration -- and `spead2`
+cannot hand the payload of an incomplete heap to a consumer:
+`IncompleteHeap` exposes only the immediates and `payload_ranges`, and
+`ItemGroup.update` requires `get_descriptors`, which only a complete heap has
+(verified on spead2 4.5.0 with the live stream).
+
+**Decision:** the wire read stays in this application, in
+`uirapuru_acquire.receiver.spead_packets` (8-byte header, 8-byte item pointers,
+heap closed by the sender's declared length or by the next heap). The INAF item
+map, the payload layout and the framing downstream are unchanged, so the rest of
+this ADR still holds; what changes is who reassembles heaps -- and the receiver
+is now immune to a firmware that misdeclares its heap length. ``spead2`` stays a
+dependency of the *emitter* side (the loopback and the tests), which is what
+keeps the two implementations of the wire format honest against each other.
+
+Result of the next session, same plan and board: **29 761 frames**, SDHDF valid
+with 0 issues, 122 MB on disk, 38 lines of log.

@@ -85,7 +85,28 @@ registers:
       1120 MHz). Afeta a qualidade dos dados.
 - [ ] 🐞 `progska` com argumentos trocados (`progksa: can't open file '1988'`) → não
       programa o FPGA pela 40GbE; usar `--no-upload` (design já carregado) ou programar
-      pela 1GbE
+      pela 1GbE.
+      **O plano já respeita isso**: `[acquisition] upload_fpg = false` chega ao script como
+      `--no-upload` (o caminho do `session` ignorava o campo e tentava reprogramar —
+      corrigido com testes em 2026-09-21)
+- [x] Buffer do socket do receptor SPEAD: **corrigido em 2026-09-21**. O receptor pedia
+      `SO_RCVBUF` de 64 MiB mas o `net.core.rmem_max` default da bingo-02 (212992 B)
+      deixava o socket com **416 KiB** — menor que o payload de um heap (512 KB), então
+      **todo** heap chegava incompleto e a sessão gravava **0 quadros**. Correção:
+      `net/99-urapuru-40gbe.conf` (aplicado e persistido na bingo-02), o receptor passa a
+      avisar no log quando o buffer concedido é pequeno demais, e o ajuste virou seção de
+      `docs/howtos/udp-stream-test.md`
+- [ ] 🔴 Sessão com `exit 0` e **0 quadros** registrada como `completed` no catálogo: nada
+      verifica o critério de sucesso do runbook (quadros > 0). Decidir a política (aviso
+      alto / `ABORTED` / contagem que o `verify` recuse) e implementar no recorder
+- [ ] 🔴 `uirapuru-catalog verify` na bingo-02 acusa `missing=9` (`firmware`,
+      `register_map`, `control_software`, `config_profile` do modo `first_run_dec8_1k`)
+      para os dois runs, embora `catalog modes` mostre os hashes — conferir o caminho
+      gravado (hipótese: absoluto da bingo-01) e, se for isso, registrar caminho relativo
+      ao repositório
+- [ ] Ruído no log: as mensagens de heap incompleto vêm do próprio `spead2` e inundam o log
+      do controle (89 mil linhas / 9,7 MB numa sessão de 30 s); disciplinar o nível de log
+      do receptor
 - [ ] `acc_len`: o YAML traz `366210`, o que dá um *dump* a cada ~98 s (a sessão não vê
       pacotes); o valor validado é `100`. A sessão já força `SESSION_ACC_LEN=100` e
       `settle_s=2.0` — decidir o valor definitivo do YAML
@@ -97,8 +118,10 @@ registers:
       exige GLIBC_2.2.5/2.14 e roda em qualquer host com glibc ≥ 2.17 (validado na
       bingo-02, onde o compilado localmente falhava com `GLIBC_2.33 not found`).
       **Venv de campo da bingo-01 já atualizado** (`progska.so` passou de GLIBC_2.33 para
-      2.14 e `bin/progska` de 2.34 para 2.14; backups em `*.pre-portable`). Falta
-      reimplantar o mesmo na bingo-02.
+      2.14 e `bin/progska` de 2.34 para 2.14; backups em `*.pre-portable`).
+      **Reimplantado na bingo-02 em 2026-09-21** no venv do próprio repo (o alvo quebrava
+      lá: procurava os headers do py2.7 no seed do conda, inexistente quando o venv nasce
+      sobre o `/usr/bin/python2.7`; ver `mk/venv.mk`).
       Alternativa manual: `gcc -shared -fPIC -O2 -w -I/usr/include/python2.7 -I. _progska.c progska.c th.c netc.c -o progska.so -lpthread`
       — nunca canalizar o `gcc` para `| head` (SIGPIPE mata o build). Ver
       `docs/howtos/makefile-targets.md#progska`.
@@ -195,10 +218,13 @@ help
       → feito simulado (o mesmo caminho de código do hardware, com a placa falsa): 581 quadros
       por SPEAD, SDHDF válido `(581, 1, 1024, 1)`, run `first_run` ligado a `skarab_01` e ao modo
       `first_run_dec8_1k`, produto com hash no banco e `catalog verify` com 6 verificações ok
-- [ ] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB) — o ambiente já está de pé
-      (uv + Python 3.12 + venv py2.7 de campo em `/share/uirapuru`), a placa está streamando (último
-      relatório real: 68 451 pacotes a 56.7 MB/s) e o bloqueio do mezanino ADC saiu do caminho; falta
-      rodar o pré-voo (`skarab stats`) e a sessão completa, e trazer os outputs reais para os docs
+- [~] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB) — o ambiente de campo
+      está de pé **dentro do repo** (`/share/uirapuru/venvs/casperfpga27`, py2.7.18 + fork
+      Peralex + PyYAML + progska portátil), o pré-voo passa (`skarab stats` exit 0, `acquire
+      --dry-run` com `problem: null`) e a **sessão real correu ponta a ponta** em 2026-09-21
+      (run `first_run_hw` no catálogo, pass, SDHDF e produto com hash) — com 0 quadros, pelo
+      buffer do socket (corrigido, ver o backlog). Falta: repetir a sessão com o buffer
+      ajustado, confirmar quadros > 0 e trazer os outputs reais para os docs
 - [x] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
       → `src/uirapuru_telescope/notebooks/00_observation.ipynb`: o plano e o device profile, o
       pré-voo (`stats`, `acquire --dry-run`) e as propriedades da SKARAB, a execução
@@ -229,9 +255,16 @@ help
       `113213129 -> 113214232` com `stream.running = true` (o ADC está configurado e o design
       acumula; o bloqueio do mezanino saiu do caminho). Evidência e o ambiente em
       `docs/plans/bingo02-field-deployment.md` §3.1
-- [ ] Decidir o interpretador de campo canônico na bingo-02 (o plano aponta para o venv do
-      `/home/valmir`, que tem o fork Peralex mas **não** tem PyYAML): (a) `pip install pyyaml`
-      naquele venv, (b) recriar com `make repositories && make skarab_py27_venv &&
-      progska_portable` no repo copiado, ou (c) manter `/share/lbarosi/UIRAPURU/venvs/casperfpga27`
-- [ ] A observação **real** completa (`skarab session --no-simulate`) + `acquire --dry-run`, e os
-      outputs reais nos docs (o bitstream é `observations/first_run/first_run_dec8_1k.fpg`)
+- [x] Decidir o interpretador de campo canônico na bingo-02 (o plano apontava para o venv do
+      `/home/valmir`, que tem o fork Peralex mas **não** tem PyYAML) → **opção (b), feita em
+      2026-09-21**: `make repositories && make skarab_py27_venv && make progska_portable`
+      dentro do repo, venv em `/share/uirapuru/venvs/casperfpga27` (py2.7.18 + fork Peralex
+      `0.1.dev952` + PyYAML 5.4.1 + progska portátil), e `[skarab] python` do plano aponta
+      para lá. O venv py2.7 **só funciona pelo caminho em que foi criado** — invocar sempre
+      por `/share/uirapuru/venvs/casperfpga27/bin/python`, nunca pelo caminho da bingo-01
+      (`/share/share-bingo02/...`), senão dá `ImportError: No module named logging`
+- [~] A observação **real** completa (`skarab session --no-simulate`) + `acquire --dry-run`,
+      e os outputs reais nos docs (o bitstream é `observations/first_run/first_run_dec8_1k.fpg`)
+      → pré-voo e sessão executados em 2026-09-21 (run `first_run_hw` registrado, SDHDF +
+      produto com hash), **sem quadros** pelo buffer do socket (corrigido); falta repetir a
+      sessão com o buffer ajustado e trazer os outputs reais

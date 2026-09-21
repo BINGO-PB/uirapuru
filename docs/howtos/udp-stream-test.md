@@ -61,6 +61,45 @@ python3 udp_flow_monitor.py --bind 10.10.20.1 --port 8512 --duration 120
 python3 udp_flow_monitor.py --bind 10.10.20.1 --port 8512 --json --quiet > resumo.json
 ```
 
+## Preparar a máquina que recebe (buffers do socket)
+
+O firmware emite cada heap SPEAD como uma rajada de datagramas, e o socket UDP
+precisa segurar **um heap inteiro** para o `spead2` remontá-lo. O receptor
+(`uirapuru-acquire`) pede `SO_RCVBUF` de **64 MiB**, mas um processo sem
+privilégio nunca recebe mais que `net.core.rmem_max` — e o kernel **não avisa**:
+ele simplesmente concede menos.
+
+Medido na bingo-02 (2026-09-21), com o default `net.core.rmem_max = 212992`:
+
+| Pedido | Concedido | Consequência |
+|---|---|---|
+| 64 MiB | **416 KiB** | menos que o payload de um heap (512 KiB) → **todo** heap chega incompleto e a sessão grava **0 quadros** |
+
+O `net.core.netdev_max_backlog = 1000` do default também é apertado para a
+rajada que compõe um heap. O ajuste é da máquina que recebe (a do `dest_ip`),
+**não** do roteador da LAN de instrumentos, e exige root:
+
+```bash
+# na máquina que recebe o stream
+sudo cp net/99-urapuru-40gbe.conf /etc/sysctl.d/99-urapuru-40gbe.conf
+sudo sysctl -q --system
+sysctl net.core.rmem_max net.core.rmem_default net.core.netdev_max_backlog
+```
+
+Os valores e o porquê de cada um ficam no arquivo versionado
+`net/99-urapuru-40gbe.conf`; sem root, um `sysctl -w` avulso resolve a sessão,
+mas não sobrevive ao reboot. Confirmado na bingo-02: depois do ajuste, o mesmo
+pedido de 64 MiB passa a ser honrado (o kernel concede 128 MiB, o dobro do
+pedido, que é o seu comportamento normal).
+
+A interface da 40GbE roda com **MTU 9000**: os datagramas do firmware têm
+8288 B, então as duas pontas precisam concordar no jumbo frame — com MTU 1500
+as emendas viram fragmentação e a conta não fecha.
+
+O receptor confere o buffer sozinho ao abrir o socket: se o valor concedido for
+pequeno demais para um heap, ele **avisa no log** com o número concedido e o
+`net.core.rmem_max` a ajustar, em vez de só encher o log com heaps incompletos.
+
 ## Receita do teste mínimo
 
 O monitor precisa estar escutando **enquanto** a placa emite: a aquisição
@@ -114,6 +153,7 @@ valor grande espaça os dumps a ponto de a janela do monitor não pegar nenhum.
 | Sintoma | Causa provável | O que fazer |
 |---|---|---|
 | exit `3`, zero pacotes, monitor escutando | `dest_ip` **fora** da rede da 40GbE: a SKARAB não resolve ARP por ela e nenhum pacote sai | usar um IP de `10.10.20.0/24` (de preferência `10.10.20.1`, a própria máquina que recebe) |
+| pacotes chegam, mas o receptor descarta tudo como `incomplete heap` (e a sessão termina com 0 quadros) | `SO_RCVBUF` cortado por `net.core.rmem_max`: o default (208 KiB) é menor que um heap de 512 KB | aplicar `net/99-urapuru-40gbe.conf` na máquina que recebe (seção *Preparar a máquina que recebe*) |
 | exit `3` e a placa também não responde | placa travada | [Console serial](serial-console.md): escada de recuperação |
 | exit `1`, "nao foi possivel escutar" | porta ocupada por outro monitor | `pkill -f '[u]dp_flow_monitor.py'` |
 | pacotes chegam mas o `acc_cnt` não avança | relógio/ADC, não a rede | [Sessão de aquisição](acquisition-session.md) |

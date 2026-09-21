@@ -98,6 +98,29 @@ first_run_dec8_1k.fpg (pode nao refletir o design realmente carregado)` — o
 casperfpga não conseguiu ler o `.fpg` da flash da placa e o script caiu para o
 arquivo do perfil.
 
+### 3.2 A observação real que passou (2026-09-21, 29 761 quadros)
+
+Depois de o buffer do socket e o receptor serem corrigidos (§4.6 e o amendment do
+[ADR-0010](../adr/0010-spead-acquisition-path.md)), a mesma sessão, no mesmo
+plano e na mesma placa:
+
+```
+$TOOLS/uirapuru_control skarab session \
+    --plan observations/first_run/observation.toml --no-simulate
+```
+
+| Medida | Valor |
+|---|---|
+| `skarab stats` (pré-voo) | `exit 0`, `status ok`, 40GbE l0 up, `acc_cnt` andando |
+| Aquisição | `lifecycle=configured` → `acquiring` → `completed`, sem erro |
+| Receptor | **29761 frames forwarded (89215 heaps)** |
+| SDHDF | `SDHDF valid: True (0 issues)` · **122 MB** (`first_run_hw_3.hdf`) |
+| Catálogo | run `first_run_hw_3` fechado com 1 produto |
+| Log da sessão | 38 linhas / 5 KB (antes: 89 mil linhas / 9,7 MB) |
+
+A taxa que entra é a que o monitor de referência sempre mediu (7 371 pps,
+61,3 MB/s) — o que faltava era o receptor saber montar o quadro a partir dela.
+
 ## 4. Aprendizados que custaram tempo
 
 ### 4.1 O interpretador de campo precisa do fork Peralex **e** de PyYAML
@@ -155,6 +178,51 @@ injetado na sessão), e o interpretador precisa ser o de
 `src/uirapuru_telescope/.venv`. Configure o kernel e o notebook falha **cedo**
 com a mensagem do que falta (célula 3).
 
+### 4.6 O buffer do socket cortado pelo kernel: uma sessão com 0 quadros
+
+A primeira sessão real (2026-09-21) **fechou** com `exit 0` e registrou o run
+`first_run_hw` no catálogo — com **0 quadros**. O log dizia, 93 mil vezes,
+`dropped incomplete heap N (16384/524288 bytes of payload)`: o receptor pedia
+`SO_RCVBUF` de 64 MiB, mas o kernel concede no máximo
+`net.core.rmem_max` — e o default da bingo-02 (212992 B) deixa o socket com
+**416 KiB**, menor que o payload de **um** heap SPEAD (512 KiB). Nenhum heap
+podia completar.
+
+O kernel não avisa: um `getsockopt` mostra o valor real, e foi assim que o
+número apareceu (`pedido 67108864 → concedido 425984`). A correção é
+`net/99-urapuru-40gbe.conf` (256 MiB de `rmem_max`, `rmem_default` de 4 MiB e
+`netdev_max_backlog` de 250 mil), aplicada na máquina que **recebe** o stream.
+O receptor passou a conferir o buffer concedido na abertura do socket e a
+avisar quando ele é pequeno demais (seção *Preparar a máquina que recebe* de
+[Teste do stream UDP](../howtos/udp-stream-test.md)).
+
+Duas lições de operação:
+
+- **`exit 0` não é sucesso.** O estado gravado foi `completed` com 0 quadros; o
+  critério do runbook ("o receiver conta quadros > 0") não é verificado em
+  lugar nenhum ainda (pendência §5.5);
+- **o log do `spead2` é do próprio `spead2`**, ecoado pelo controle: 89 mil
+  linhas / 9,7 MB numa sessão de 30 s, todas em INFO. Vale disciplinar o nível
+  de log do receptor para o resumo não se perder no ruído.
+
+### 4.7 O que era para ser o venv de campo: dois defeitos do próprio repo
+
+A decisão de recriar o venv de campo com `make` (opção 2 do §4.1) expôs dois
+defeitos que valem para qualquer máquina:
+
+1. **PyYAML** não está no `requirements.txt` do casperfpga, e
+   `scripts/setup_casperfpga27_venv.sh` só o instalava quando aquele install
+   **falhava** — ou seja, no caminho feliz o venv saía sem PyYAML e o script
+   de campo morria em `--payload` (`PyYAML indisponivel...`, exit 2). Agora há
+   um passo explícito (`PIPELINE_REQS`) e o `verify` importa `yaml`;
+2. **`make progska_portable`** procurava os headers do Python 2.7 no seed do
+   conda (`venvs/py27-seed`), que **não existe** quando o venv nasce sobre o
+   `/usr/bin/python2.7` do sistema (a bingo-02 tem python2.7 e python2.7-dev).
+   Os includes agora saem do próprio interpretador do venv, e o `pyconfig.h`
+   por arquitetura do Debian é copiado para dentro do include do sysroot —
+   expor `/usr/include` não serve, porque traz a glibc do host e quebra em
+   `bits/libc-header-start.h`.
+
 ## 5. Pendências (o que a próxima janela retoma)
 
 ### 5.1 Sessão fechada: reforçar no **arquivo**, não só no banco
@@ -194,6 +262,32 @@ Depois do pré-voo em §3: rodar a observação real com o bitstream
 `observations/first_run/first_run_dec8_1k.fpg` e trazer para os docs os
 **outputs reais** — o JSON do `stats`, o resumo da sessão, a estrutura do SDHDF
 e o run no catálogo.
+
+O caminho está percorrido de ponta a ponta (§3.2): **29 761 quadros**, SDHDF
+válido de 122 MB e o run no catálogo. O que falta é só a parte documental —
+levar o JSON do `stats`, o resumo da sessão e a estrutura do SDHDF para os docs
+(dos três, a estrutura do arquivo é a que ainda não está escrita em lugar
+nenhum).
+
+### 5.5 `exit 0` com 0 quadros: um run não deveria virar `completed`
+
+A sessão de 2026-09-21 gravou `completed` com 0 quadros porque nada no caminho
+verifica o critério de sucesso do runbook ("o receiver conta quadros > 0").
+Um SDHDF vazio, registrado no catálogo com hash e produto, é pior que uma
+falha: ele parece evidência. Decidir a política — aviso alto, `ABORTED`, ou um
+campo de contagem que o `verify` recuse — é decisão do autor, e o lugar
+técnico é o recorder no fechamento (mesma vizinhança da §5.1).
+
+### 5.6 `catalog verify` acusa `missing` nos artefatos do modo
+
+`uirapuru-catalog verify` (na bingo-02, rodado da raiz do repo e de
+`src/uirapuru_telescope`) reporta `missing=9`: `firmware`, `register_map`,
+`control_software` e `config_profile` do modo `first_run_dec8_1k`, para os dois
+runs. `catalog modes` mostra os hashes, então o registro existe — o que não
+resolve é o **caminho** gravado (a hipótese a confirmar é que o
+`import design` tenha registrado caminhos absolutos da bingo-01, ausentes na
+bingo-02). Vale checar as linhas do banco e, se for isso, registrar o caminho
+relativo ao repositório.
 
 ## 6. Onde continuar
 
