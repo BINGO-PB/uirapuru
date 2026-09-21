@@ -147,6 +147,58 @@ def test_firmware_is_content_addressed(catalog: SqlCatalog, tmp_path: Path) -> N
     assert catalog.get_firmware(name=_DESIGN).sha256 == second.sha256
 
 
+def test_reregistering_a_bitstream_moves_its_path(catalog: SqlCatalog, tmp_path: Path) -> None:
+    """The same hash registered from another tree corrects *where* it is.
+
+    The path is not part of the identity, and the field checks the same commit
+    out under a different prefix on each machine: a row that keeps the path of
+    the tree that first saw the file makes `verify` report the artefact as
+    missing everywhere else.
+    """
+    first = tmp_path / "checkout-a"
+    second = tmp_path / "checkout-b"
+    first.mkdir()
+    second.mkdir()
+    bitstream = first / f"{_DESIGN}.fpg"
+    bitstream.write_bytes(b"bitstream-bytes")
+    digest = sha256_file(bitstream)
+    elsewhere = second / f"{_DESIGN}.fpg"
+    elsewhere.write_bytes(bitstream.read_bytes())
+
+    original = catalog.register_firmware(_firmware_draft(bitstream, digest))
+    moved = catalog.register_firmware(_firmware_draft(elsewhere, digest))
+
+    assert moved.id == original.id  # still one artefact, not a new revision
+    assert len(catalog.list_firmware()) == 1
+    assert catalog.get_firmware(sha256=digest).path == str(elsewhere)
+
+
+def test_reregistering_a_script_moves_its_path(catalog: SqlCatalog, tmp_path: Path) -> None:
+    """A control script is identified by ``(name, sha256)``, not by its path."""
+    first = tmp_path / "checkout-a"
+    second = tmp_path / "checkout-b"
+    first.mkdir()
+    second.mkdir()
+    script = first / f"{_DESIGN}.py"
+    script.write_text("print('configure')\n", encoding="utf-8")
+    digest = sha256_file(script)
+    elsewhere = second / f"{_DESIGN}.py"
+    elsewhere.write_bytes(script.read_bytes())
+
+    original = catalog.register_control_software(
+        ControlSoftwareDraft(name=_DESIGN, path=str(script), sha256=digest, python_version="2.7")
+    )
+    moved = catalog.register_control_software(
+        ControlSoftwareDraft(name=_DESIGN, path=str(elsewhere), sha256=digest)
+    )
+
+    assert moved.id == original.id
+    assert len(catalog.list_control_software()) == 1
+    # re-registering completes what is missing and moves the path, once
+    assert moved.python_version == "2.7"
+    assert catalog.get_control_software(sha256=digest).path == str(elsewhere)
+
+
 def test_mode_requires_registered_artefacts(catalog: SqlCatalog, facility_id: int) -> None:
     with pytest.raises(UnknownArtifactError):
         catalog.define_backend_mode(

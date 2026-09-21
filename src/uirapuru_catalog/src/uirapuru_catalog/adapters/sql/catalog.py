@@ -777,8 +777,14 @@ class SqlCatalog:
                     register_doc_generated_at=_as_utc(draft.register_doc_generated_at),
                 )
                 session.add(row)
-                session.commit()
-                session.refresh(row)
+            # The path says *where* the bitstream is, not *which* one it is: the
+            # same commit is checked out under a different prefix on another
+            # machine, so registering it again from that checkout has to move
+            # the recorded path with it. Keeping the first one is what made
+            # `verify` report the artefact as missing in every other tree.
+            row.path = draft.path
+            session.commit()
+            session.refresh(row)
             return _firmware_info(session, row)
 
     def get_firmware(
@@ -851,6 +857,10 @@ class SqlCatalog:
                     python_version=draft.python_version,
                     contract=draft.contract,
                 )
+                # Same rule as the bitstream: the script is identified by its
+                # ``(name, sha256)`` pair, while the path is where *this*
+                # checkout keeps the file.
+                row.path = draft.path
             session.commit()
             session.refresh(row)
             return _control_software_info(row)
