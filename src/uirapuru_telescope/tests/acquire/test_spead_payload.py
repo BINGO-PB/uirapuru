@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 from uirapuru_acquire.receiver.payload import (
+    ALL_PRODUCTS,
     CHANNELS_PER_CYCLE,
     FLAT_PROJECTION,
     PAYLOAD_WORD_BYTES,
@@ -28,6 +29,8 @@ from uirapuru_acquire.receiver.payload import (
     WORDS_PER_CHANNEL,
     WORDS_PER_CYCLE,
     PayloadLayout,
+    parse_products,
+    reorder_frequency,
     signed_view_dtype,
 )
 
@@ -149,8 +152,48 @@ def test_flat_projection_keeps_the_wire_order() -> None:
     np.testing.assert_allclose(spectrum[:8], np.arange(1, 9))
 
 
+def _channel_values(values: list[int]) -> bytes:
+    """A payload whose ``xx`` is ``values`` and whose other products are zero."""
+    words = np.zeros((len(values), WORDS_PER_CHANNEL), dtype="u4")
+    words[:, 0] = values
+    return words.astype(">u4").tobytes()
+
+
+def test_frequency_reorder_is_the_convention_of_the_design() -> None:
+    """``fftshift(reversed)``: rotate by half, and nothing else.
+
+    The raw bin order puts the two band edges in the middle of the array (see
+    the module docstring of ``payload``); the presentation the collaboration's
+    controller script builds moves them to the two ends, which is what makes the
+    ascending axis of the SDHDF metadata describe the frame.
+    """
+    values = np.arange(8)
+
+    np.testing.assert_allclose(reorder_frequency(values), np.fft.fftshift(values[::-1]))
+    np.testing.assert_allclose(reorder_frequency(values), [3, 2, 1, 0, 7, 6, 5, 4])
+
+
+def test_product_projection_reorders_and_the_raw_order_stays_available() -> None:
+    payload = _channel_values([0, 1, 2, 3, 4, 5, 6, 7])
+
+    reordered = PayloadLayout().spectrum(payload, 8, "xx")
+    raw = PayloadLayout(reorder=False).spectrum(payload, 8, "xx")
+
+    np.testing.assert_allclose(raw, [0, 1, 2, 3, 4, 5, 6, 7])
+    np.testing.assert_allclose(reordered, [3, 2, 1, 0, 7, 6, 5, 4])
+
+
+def test_flat_projection_is_never_reordered() -> None:
+    payload = _channel_values([0, 1, 2, 3, 4, 5, 6, 7])
+
+    flat = PayloadLayout().spectrum(payload, 8, FLAT_PROJECTION)
+
+    # the wire view of four products per channel, whatever ``reorder`` says
+    np.testing.assert_allclose(flat, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+
+
 def test_product_projection_takes_one_product_and_pads() -> None:
-    spectrum = PayloadLayout().spectrum(_three_channels(), 4, "xx")
+    spectrum = PayloadLayout(reorder=False).spectrum(_three_channels(), 4, "xx")
 
     np.testing.assert_allclose(spectrum, [10.0, 30.0, 70.0, 0.0])
 
@@ -158,3 +201,59 @@ def test_product_projection_takes_one_product_and_pads() -> None:
 def test_spectrum_rejects_an_unknown_projection() -> None:
     with pytest.raises(ValueError):
         PayloadLayout().spectrum(_payload(), 8, "not_a_product")
+
+
+def test_spectra_projects_every_product_and_keeps_the_order_asked_for() -> None:
+    """The product axis of the SDHDF ``data`` array is built here.
+
+    One row per product, product major, in the order the session asked for: the
+    auto-correlations as raw counts, the crosses as signed values, every row on
+    the ascending axis of the metadata.
+    """
+    payload = _three_channels()
+
+    spectra = PayloadLayout().spectra(payload, 3, PRODUCTS)
+    reversed_order = PayloadLayout().spectra(payload, 3, tuple(reversed(PRODUCTS)))
+
+    assert spectra.shape == (4, 3)
+    np.testing.assert_allclose(spectra[0], reorder_frequency([10, 30, 70]))
+    np.testing.assert_allclose(spectra[1], reorder_frequency([20, 40, 80]))
+    np.testing.assert_allclose(spectra[2], reorder_frequency([-3, 50, 90]))
+    np.testing.assert_allclose(spectra[3], reorder_frequency([-7, 60, 100]))
+    np.testing.assert_allclose(reversed_order[0], spectra[3])
+    np.testing.assert_allclose(reversed_order[3], spectra[0])
+
+
+def test_spectra_pads_every_product_to_the_channel_count() -> None:
+    spectra = PayloadLayout(reorder=False).spectra(_three_channels(), 4, ("xx", "yy"))
+
+    assert spectra.shape == (2, 4)
+    np.testing.assert_allclose(spectra[0], [10.0, 30.0, 70.0, 0.0])
+    np.testing.assert_allclose(spectra[1], [20.0, 40.0, 80.0, 0.0])
+
+
+def test_spectra_flat_is_one_row_of_wire_words() -> None:
+    spectra = PayloadLayout().spectra(_payload(cycles=1), WORDS_PER_CYCLE, (FLAT_PROJECTION,))
+
+    assert spectra.shape == (1, WORDS_PER_CYCLE)
+    np.testing.assert_allclose(spectra[0], np.arange(1, WORDS_PER_CYCLE + 1))
+
+
+def test_spectra_rejects_an_unknown_product() -> None:
+    with pytest.raises(ValueError):
+        PayloadLayout().spectra(_payload(), 8, ("xx", "not_a_product"))
+
+
+def test_parse_products_accepts_the_selections_a_session_makes() -> None:
+    assert parse_products(ALL_PRODUCTS) == PRODUCTS
+    assert parse_products("") == PRODUCTS
+    assert parse_products("xx") == ("xx",)
+    assert parse_products("yy, xx") == ("yy", "xx")
+    assert parse_products(FLAT_PROJECTION) == (FLAT_PROJECTION,)
+
+
+def test_parse_products_refuses_nonsense() -> None:
+    with pytest.raises(ValueError):
+        parse_products("stokes_v")
+    with pytest.raises(ValueError):
+        parse_products("flat,xx")

@@ -35,10 +35,10 @@ def test_unix_server_receiver_roundtrip(tmp_path) -> None:
     finally:
         receiver.close()
     assert result is not None
-    acc_n, timestamp, spectrum = result
+    acc_n, timestamp, spectra = result
     assert acc_n == 7
     assert timestamp == 12.5
-    assert spectrum.shape == (512,)
+    assert spectra.shape == (1, 512)
 
 
 def test_unix_receiver_ignores_non_frames(tmp_path) -> None:

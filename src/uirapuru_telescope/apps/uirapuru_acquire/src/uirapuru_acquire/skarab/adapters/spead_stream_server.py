@@ -18,14 +18,14 @@ metadata immediates and the raw payload:
 - ``0x1800`` payload: raw unsigned 32-bit words (``bin_pt = 0``), 8192 bytes
   per heap word (2048 words).
 
-**Known gap -- the fake payload is still flat.** This emitter packs the incoming
-spectrum in consecutive words (``n_pols`` blocks of ``nchannels``), while the
-receiver decodes the layout the hardware really uses: each clock cycle carries
-**two channels of four products** -- ``XX``, ``YY``, ``Re XY*``, ``Im XY*``
-(see ``receiver/payload.py``). The loopback therefore exercises the plumbing,
-not the channel/product layout. Closing the gap needs one reconciliation first:
-``8192 B`` is **512** channels of four products, while the observation plan
-says ``nchannels = 1024``.
+**Known gap -- the fake payload is still flat.** This emitter packs the products
+of an incoming frame in consecutive blocks (block ``i`` = product ``i``, each
+``nchannels`` words), while the receiver decodes the layout the hardware really
+uses: each clock cycle carries **two channels of four products** -- ``XX``,
+``YY``, ``Re XY*``, ``Im XY*`` (see ``receiver/payload.py``). The loopback
+therefore exercises the plumbing, not the channel/product layout. Closing the
+gap needs one reconciliation first: ``8192 B`` is **512** channels of four
+products, while the observation plan says ``nchannels = 1024``.
 
 The 48-bit immediate slots only inline values whose dtype fits in six bytes:
 with a 64-bit dtype ``spead2`` silently falls back to *pointers into the
@@ -148,17 +148,21 @@ class SpeadStreamServer(StreamServer):
                        (self._payload_bytes,), numpy.dtype(">u1"),
                        value=numpy.zeros(self._payload_bytes, dtype=">u1"))
 
-    def _payload(self, spectrum):
-        """Pack a spectrum into raw unsigned 32-bit payload words (flat layout).
+    def _payload(self, spectra):
+        """Pack spectra into raw unsigned 32-bit payload words (flat layout).
 
-        See the module docstring: this is a *flat* packing (one block per
-        polarisation), not the four-products-per-channel layout of the board.
+        ``spectra`` is one spectrum or one per product (2-D, product major); see
+        the module docstring: this is a *flat* packing (one block per product),
+        not the four-products-per-channel layout of the board.
         """
-        counts = numpy.rint(numpy.asarray(spectrum, dtype="f8"))
-        counts = numpy.clip(counts, 0.0, _U32_MAX).astype(">u4")
+        data = numpy.asarray(spectra, dtype="f8")
+        if data.ndim == 1:
+            data = data.reshape(1, -1)
         words = numpy.zeros(self._payload_words, dtype=">u4")
-        size = min(counts.size, self._nchannels)
-        for index in range(self._n_pols):
+        for index in range(min(self._n_pols, data.shape[0])):
+            counts = numpy.rint(data[index])
+            counts = numpy.clip(counts, 0.0, _U32_MAX).astype(">u4")
+            size = min(counts.size, self._nchannels)
             start = index * self._nchannels
             if start + size > self._payload_words:
                 break
@@ -169,9 +173,9 @@ class SpeadStreamServer(StreamServer):
         """Unpack a URPU frame and emit it as one SPEAD heap."""
         if self._stream is None or self._group is None:
             return
-        acc_n, timestamp, spectrum = unpack_frame(frame)
+        acc_n, timestamp, spectra = unpack_frame(frame)
         self._group[ID_TIMESTAMP].value = self._ticks(timestamp)
-        self._group[ID_PAYLOAD].value = self._payload(spectrum)
+        self._group[ID_PAYLOAD].value = self._payload(spectra)
         heap = self._spead2.send.Heap(self._flavour)
         for item in self._group.values():
             heap.add_item(item)

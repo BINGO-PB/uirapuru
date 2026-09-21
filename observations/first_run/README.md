@@ -137,6 +137,57 @@ script de controle e o perfil de execução.
   não implementada. Até lá o perfil entra no catálogo como artefato do modo, com
   hash conferido por `verify`.
 
+## Ordem dos canais nos produtos (2026-09-21)
+
+O desenho **não** entrega os canais em ordem crescente de frequência: no array
+cru as duas **bordas da banda ficam dobradas no meio** (canais ~511/512) e o
+centro do DDC (1120 MHz) cai nas pontas. Foi medido no produto de céu de 2 h — a
+depressão larga de ~47 MHz a 52 % da mediana é a dobra das duas transições do
+DDC, que roda os 375 MHz inteiros (resampler 0) — e o decodificador passou a
+aplicar a convenção do script de controle, `np.fft.fftshift(samples[::-1])` (ver
+[ADR-0012](../../docs/adr/0012-sdhdf-metadata-contract.md) e o docstring de
+`receiver/payload.py`).
+
+Consequência para o que já está gravado, porque os arquivos **não** foram
+reescritos:
+
+| Arquivo | Estado |
+| --- | --- |
+| `products/first_run*.hdf` | guardam a **ordem plana** das palavras (256 canais x 4 produtos intercalados): os canais `≡2 mod 4` são o `re_xy` com sinal (≈2³²) e os `≡3 mod 4` o `im_xy` (verificado no `first_run_hw_3.hdf`). O comb de 4 canais que aparece no waterfall **não é céu**. |
+| `products/gnss_2h.hdf`, `gnss_2h_b.hdf` | canais limpos (projeção `xx`), mas na ordem **não reordenada**: aplicar `np.fft.fftshift(x[::-1])` antes de qualquer leitura de frequência. |
+| os próximos | já saem na ordem do eixo do SDHDF (932,683 → 1307,317 MHz). |
+
+O reordenamento corrige a *ordem*; o **sinal** do eixo (qual metade é a
+ascendente) continua sendo convenção — a dobra não decide isso, porque uma
+reversão move ~1 canal. Fecha-se com um tom CW conhecido ou com as alocações
+GNSS/DME em 1164–1240 MHz.
+
+## Os quatro produtos do payload agora vão ao arquivo (2026-09-21)
+
+O item `0x1800` carrega **quatro produtos por canal** (`xx`, `yy`, `re_xy`,
+`im_xy`) e o gravador antigo deixava três deles no chão. A partir de agora o
+recorder escreve **todos** no **eixo de produto** de `data` — dimensão 1 do
+SDHDF, a que o schema chama `PRODUCT_TYPE` e que
+`band_parameters.NUMBER_OF_POLARISATIONS` dimensiona (o plano declara `4`) — e
+nomeia as linhas no atributo `PRODUCT_TYPE` do próprio dataset
+(`xx,yy,re_xy,im_xy`). A dimensão 3 (`NUMBER_OF_BINS`) continua sendo *phase
+bin* e fica em 1.
+
+O que isso muda para quem lê o arquivo: `data` tem forma
+`(integrações, 4, canais, 1)` e não mais `(integrações, 1, canais, 1)`; a linha 0
+é o `xx` de sempre, e as linhas 1–3 são o `yy` (a carga de referência), o
+`re_xy` e o `im_xy`. Os produtos já gravados **não** foram reescritos: os
+arquivos antigos têm uma dimensão só, e o `PRODUCT_TYPE` deles não diz nada.
+
+A seleção é da sessão (`[acquisition] payload_products` no plano, default: os
+quatro) e viaja até os dois lados — `uirapuru-acquire` (o que projetar) e
+`uirapuru-record` (os nomes a declarar). `flat` continua existindo como
+diagnóstico (as palavras cruas, uma linha só) e não se combina com nomes.
+
+Pendência do engine, registrada no ADR-0012: `flags`/`weights` ainda saem com as
+dimensões do template (`(1, 2, 1500, 1)`), e `POLARISATION_TYPE` é `|S4` — não
+descreve `xx,yy,re_xy,im_xy`.
+
 ## Notas que já custaram tempo
 
 - **Um nome de run é de uma execução só.** Repetir a sessão com o mesmo

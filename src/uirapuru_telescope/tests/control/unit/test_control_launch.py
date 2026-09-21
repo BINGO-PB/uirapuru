@@ -122,6 +122,20 @@ def test_build_orchestrator_args_carries_the_device_profile_and_spead_destinatio
     assert "--no-upload" in args
 
 
+def test_build_orchestrator_args_carries_the_payload_products() -> None:
+    """Which products are recorded is the plan's call, and it travels as a list."""
+    request = ObservationRequest(
+        name="o",
+        payload_products=("xx", "re_xy"),
+        skarab=SkarabConfig(profile="uirapuru_decimation8_1k"),
+    )
+    spec = build_acquisition_spec(request, output_path="/tmp/o.hdf")
+    args = build_orchestrator_args(spec, python="py", metadata_path=Path("/tmp/o.metadata.json"))
+
+    assert "--payload-products" in args
+    assert args[args.index("--payload-products") + 1] == "xx,re_xy"
+
+
 def test_build_orchestrator_args_carries_the_backend_of_the_board() -> None:
     """The catalog names the board; the run has to reach that inventory row."""
     request = ObservationRequest(name="o", backend="skarab_01")

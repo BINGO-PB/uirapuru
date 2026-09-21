@@ -10,6 +10,14 @@ registrar is provided — the run, its pass and its product are recorded in the
 telescope catalog (ADR-0011), the product carrying the SHA-256 of the file as
 written.
 
+One frame is one integration, and it carries **every product** the receiver
+forwarded: the payload item ``0x1800`` holds four per channel (``xx``, ``yy``,
+``re_xy``, ``im_xy``). The products are written on dimension 1 of ``data`` —
+the schema's ``PRODUCT_TYPE`` axis, the one
+``band_parameters.NUMBER_OF_POLARISATIONS`` sizes — and named in the dataset's
+own ``PRODUCT_TYPE`` attribute, because ``POLARISATION_TYPE`` (``|S4``) cannot
+spell this correlator's product set (ADR-0012 §4-§5).
+
 # BINGO Collaboration
 # @BINGO-PB
 """
@@ -35,6 +43,16 @@ from uirapuru_record.ports.registrar import RunRegistrarPort
 from uirapuru_record.ports.sink import SinkResult
 
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%S"
+
+#: products carried by the payload item ``0x1800``, in wire order. This mirrors
+#: ``uirapuru_acquire.receiver.payload.PRODUCTS`` the same way ``frame.py``
+#: mirrors the receiver's codec: the recorder does not import the receiver, and
+#: the names are what the session declares (``--payload-products``).
+PAYLOAD_PRODUCTS: tuple[str, ...] = ("xx", "yy", "re_xy", "im_xy")
+
+#: dataset attribute that names the product axis of a data array (schema:
+#: "Product type, data array dimension 1")
+_PRODUCT_TYPE_ATTRIBUTE = "PRODUCT_TYPE"
 
 #: observation modes that fill ``calibrator_data`` instead of ``astronomy_data``
 _CALIBRATION_LOADS = ("hot", "warm", "cold")
@@ -176,6 +194,7 @@ class SdhdfRecordSink:
         nchannels: int = 1024,
         beams: int = 1,
         bands: int = 1,
+        products: Sequence[str] = PAYLOAD_PRODUCTS,
         registrar: RunRegistrarPort | None = None,
         observer: str | None = None,
         calibration_mode: str = "sky",
@@ -191,6 +210,7 @@ class SdhdfRecordSink:
         self._nchannels = nchannels
         self._beams = beams
         self._bands = bands
+        self._products = tuple(products)
         self._registrar = registrar
         self._observer = observer
         self._source = source
@@ -210,11 +230,55 @@ class SdhdfRecordSink:
         self._initialized = False
         self._start: str | None = None
         self._metadata: dict[str, object] | None = None
+        #: product axis of the file, learned from the first frame (the frames
+        #: are what actually arrived; ``self._products`` is what was declared)
+        self._nproducts: int | None = None
+        self._count_warning = False
+        self._mismatch_warning = False
 
-    def add_frame(self, acc_n: int, timestamp: float, spectrum: np.ndarray) -> None:
-        self._frames.append((acc_n, timestamp, np.asarray(spectrum, dtype="<f4")))
+    def add_frame(self, acc_n: int, timestamp: float, spectra: np.ndarray) -> None:
+        """Accumulate one integration -- every product the frame carried.
+
+        ``spectra`` is 2-D (``nproducts x nchannels``); a plain 1-D spectrum is
+        read as a one-product frame, which is what the BRAM path and a
+        single-product session send.
+        """
+        array = np.atleast_2d(np.asarray(spectra, dtype="<f4"))
+        self._note_products(int(array.shape[0]))
+        self._frames.append((acc_n, timestamp, array))
         if self._flush_due():
             self.flush()
+
+    def _note_products(self, n_products: int) -> None:
+        """Track the product axis of the file, warning once when it won't hold.
+
+        The frames are the measurement: the file gets the product count they
+        carry. Two disagreements are worth saying out loud, once each -- frames
+        that contradict each other, and a declaration (the plan's
+        ``payload_products``) that names a different number of products than the
+        stream delivered, in which case the axis cannot be named.
+        """
+        if self._nproducts is None:
+            self._nproducts = n_products
+        elif n_products != self._nproducts:
+            if not self._count_warning and self._log is not None:
+                self._count_warning = True
+                message = (
+                    f"frames disagree on the product count ({n_products} against "
+                    f"{self._nproducts}): the product axis keeps the first one"
+                )
+                self._log.warning(message)
+            return
+        declared = len(self._products)
+        if n_products != declared and not self._mismatch_warning and self._log is not None:
+            self._mismatch_warning = True
+            message = (
+                f"the stream carries {n_products} product(s) but the session "
+                f"declares {declared} ({', '.join(self._products)}): the data "
+                "array follows the stream and its PRODUCT_TYPE attribute is "
+                "left unset"
+            )
+            self._log.warning(message)
 
     def _flush_due(self) -> bool:
         """True when the pending frames reached either of the flush triggers.
@@ -270,6 +334,7 @@ class SdhdfRecordSink:
         if len(self._frames) > self._flushed_count or not self._initialized:
             self.flush()
         self._finalize_metadata()
+        self._check_declared_products()
         report = sdhdf_factory.validate_sdhdf(self._output, version="bingo-1.0")
         if self._log is not None:
             self._log.info("SDHDF valid: %s (%d issues)", report.ok, len(report.errors))
@@ -312,6 +377,28 @@ class SdhdfRecordSink:
         )
         _append_rows(document, _SOFTWARE_VERSIONS_PATH, _software_rows())
         sdhdf_factory.write_sdhdf(document, self._output)
+
+    def _check_declared_products(self) -> None:
+        """Compare the product axis actually written with the declared one.
+
+        ``NUMBER_OF_POLARISATIONS`` sizes dimension 1 of ``data`` (the product
+        axis) and every flag/weight array the engine templates from the schema,
+        so a plan that declares a different number of products than the stream
+        delivered leaves the file unable to describe itself. The count written
+        is the one the frames carried; the declaration is reported, not
+        overridden -- the same rule the channel count follows.
+        """
+        band = self._metadata.get("band") if self._metadata else None
+        band = band if isinstance(band, dict) else {}
+        declared = _as_float(band.get("NUMBER_OF_POLARISATIONS"))
+        written = self._nproducts or 0
+        if declared and written and int(declared) != written and self._log is not None:
+            message = (
+                f"observation metadata declares {int(declared)} product(s) but the "
+                f"recorder wrote {written} on the product axis: flags, weights and "
+                "the axis itself will disagree"
+            )
+            self._log.warning(message)
 
     def _integration_time(self, started: str, ended: str) -> float:
         """Measured integration time in seconds: the cadence of the session.
@@ -426,20 +513,44 @@ class SdhdfRecordSink:
         return self._metadata
 
     def _write_waterfall_into(self, document) -> None:
+        """Write the accumulated frames onto the data and frequency arrays.
+
+        Dimension 1 of ``data`` is the product axis (the schema's
+        ``PRODUCT_TYPE``), so every frame lands as ``waterfall[i, :, :, 0]``.
+        """
         n = len(self._frames)
-        pol, bins = 1, 1
-        waterfall = np.zeros((n, pol, self._nchannels, bins), dtype="<f4")
-        for index, (_acc, _ts, spectrum) in enumerate(self._frames):
-            waterfall[index, 0, :, 0] = spectrum[: self._nchannels]
+        n_products = self._nproducts or 1
+        waterfall = np.zeros((n, n_products, self._nchannels, 1), dtype="<f4")
+        for index, (_acc, _ts, spectra) in enumerate(self._frames):
+            rows = min(spectra.shape[0], n_products)
+            columns = min(spectra.shape[1], self._nchannels)
+            waterfall[index, :rows, :columns, 0] = spectra[:rows, :columns]
 
         data_node = document.find(self._data_path)
         data_node.data = waterfall
         data_node.shape = tuple(waterfall.shape)
+        self._name_products(data_node, n_products)
 
         freq_node = document.find(self._freq_path)
         freq_arr = self._frequency_axis().reshape(1, self._nchannels)
         freq_node.data = freq_arr
         freq_node.shape = tuple(freq_arr.shape)
+
+    def _name_products(self, data_node, n_products: int) -> None:
+        """Name the product axis in the dataset's own ``PRODUCT_TYPE`` attribute.
+
+        The schema declares the attribute ("Product type, data array dimension
+        1") but has no table field that can spell ``xx,yy,re_xy,im_xy``:
+        ``band_parameters.POLARISATION_TYPE`` is ``|S4``, a fixed-width string
+        that can hold ``XXYY`` at best and cannot describe auto-correlations
+        next to the two halves of a cross product. The attribute carries the
+        names the session declared, and only when they count what the stream
+        delivered -- otherwise the axis stays unnamed rather than mislabelled.
+        """
+        attribute = data_node.attributes.get(_PRODUCT_TYPE_ATTRIBUTE)
+        if attribute is None or n_products != len(self._products):
+            return
+        attribute.value = ",".join(self._products)
 
     def _register(self, start: str, end: str) -> tuple[bool, int | None]:
         if self._registrar is None:

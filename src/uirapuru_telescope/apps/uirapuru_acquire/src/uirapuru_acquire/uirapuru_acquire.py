@@ -16,6 +16,11 @@ the only provisional parameter is the payload word dtype, because the byte order
 inside each 32-bit word is still pending a real INAF capture
 (``docs/plans/e2e_notebook.md`` section 5.2, P8).
 
+Every product the board sends is forwarded: a session selects which ones with
+``--payload-products`` (default: all four), and each frame carries one spectrum
+per selected product, so the recorder writes the whole correlation set into the
+SDHDF ``data`` array instead of throwing the cross products away.
+
 Usage:
     python -m uirapuru_acquire.uirapuru_acquire --spead-port 9999 \\
         --output-host 127.0.0.1 --output-port 9000 --duration 10
@@ -35,11 +40,12 @@ import time
 
 from uirapuru_acquire.ports import StreamServer
 from uirapuru_acquire.receiver.payload import (
+    ALL_PRODUCTS,
     DEFAULT_WORD_DTYPE,
-    FLAT_PROJECTION,
     PAYLOAD_WORD_BYTES,
     PRODUCTS,
     PayloadLayout,
+    parse_products,
 )
 from uirapuru_acquire.receiver.spead_source import SpeadFrameSource
 from uirapuru_acquire.udp_stream_server import UdpStreamServer
@@ -94,12 +100,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bytes of payload per heap word",
     )
     parser.add_argument(
-        "--payload-projection",
-        default=FLAT_PROJECTION,
+        "--payload-products",
+        default=ALL_PRODUCTS,
         help=(
-            "Payload view that feeds the URPU spectrum: "
-            f"{FLAT_PROJECTION!r} (wire order) or one product of "
-            f"{', '.join(PRODUCTS)}"
+            "Which products of the payload item 0x1800 the frames carry: "
+            f"{ALL_PRODUCTS!r} (every product the board sends -- the default), "
+            "'flat' (the wire words as they arrive, a diagnostic that mixes "
+            f"them), or a comma-separated subset of {', '.join(PRODUCTS)} "
+            "in the order to record"
         ),
     )
     parser.add_argument(
@@ -165,15 +173,27 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     log = _build_logger(args.verbose)
 
+    try:
+        products = parse_products(args.payload_products)
+    except ValueError as exc:
+        # the message lists what the payload carries: a typo should cost a
+        # one-line error, not a traceback
+        print(f"uirapuru-acquire: {exc}", file=sys.stderr)
+        return 2
     source = SpeadFrameSource(
         nchannels=args.nchannels,
         n_pols=args.n_pols,
         layout=build_payload_layout(args),
         payload_word_bytes=args.payload_word_bytes,
-        payload_projection=args.payload_projection,
+        payload_products=products,
         chunk_frames=args.chunk_frames,
         ring_heaps=args.ring_heaps,
         logger=log,
+    )
+    log.info(
+        "forwarding %d payload product(s) per frame: %s",
+        len(products),
+        ", ".join(products),
     )
     if args.transport == "unix":
         stream: StreamServer = UnixStreamServer(logger=log)

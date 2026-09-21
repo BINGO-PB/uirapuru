@@ -38,7 +38,7 @@ from uirapuru_record.adapters.catalog_registry import (
     CatalogRunRegistrar,
     CatalogSettings,
 )
-from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
+from uirapuru_record.adapters.sdhdf_writer import PAYLOAD_PRODUCTS, SdhdfRecordSink
 from uirapuru_record.adapters.udp_receiver import UdpStreamReceiver
 from uirapuru_record.adapters.unix_receiver import UnixStreamReceiver
 from uirapuru_record.application.record import record_stream
@@ -55,6 +55,7 @@ DEFAULTS = {
         "nchannels": 1024,
         "beams": 1,
         "bands": 1,
+        "payload_products": "all",
         "observer": None,
         "calibration_mode": "sky",
         "source": None,
@@ -130,6 +131,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--nchannels", type=int, help="Number of spectrum channels")
     parser.add_argument("--beams", type=int, help="Number of beam instances")
     parser.add_argument("--bands", type=int, help="Number of band instances")
+    parser.add_argument(
+        "--payload-products",
+        help=(
+            "Products the stream carries, in the order they land on the product "
+            "axis of the SDHDF data array: 'all' (the four products of the "
+            "payload item 0x1800 -- the default), 'flat', or a comma-separated "
+            "list. They must match what uirapuru-acquire forwards, or the file "
+            "records the axis without naming it"
+        ),
+    )
     parser.add_argument("--observer", help="Observer name (default: OS user)")
     parser.add_argument(
         "--calibration-mode",
@@ -143,6 +154,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--log-dir", help="Log directory (default /var/log/uirapuru)")
     return parser
+
+
+def _parse_products(text: object) -> tuple[str, ...]:
+    """Parse ``--payload-products`` into the names the SDHDF file declares.
+
+    ``all`` (or an empty value) means the four products of the payload item
+    ``0x1800``; anything else is a comma-separated list. The names are the
+    session's own declaration -- the sink compares them with the product count
+    the frames actually carried and only names the axis when they agree.
+    """
+    value = str(text or "").strip()
+    if value in ("", "all"):
+        return PAYLOAD_PRODUCTS
+    products = tuple(part.strip() for part in value.split(",") if part.strip())
+    return products or PAYLOAD_PRODUCTS
 
 
 def _build_registrar(
@@ -190,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         "nchannels",
         "beams",
         "bands",
+        "payload_products",
         "observer",
         "calibration_mode",
         "source",
@@ -243,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         nchannels=int(cfg.get("nchannels") or 1024),
         beams=int(cfg.get("beams") or 1),
         bands=int(cfg.get("bands") or 1),
+        products=_parse_products(cfg.get("payload_products")),
         registrar=registrar,
         observer=observer,
         calibration_mode=str(cfg.get("calibration_mode") or "sky"),

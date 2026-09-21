@@ -38,8 +38,8 @@ class SinkResult:
 class SdhdfSinkPort(Protocol):
     """Accumulates frames and finalizes the SDHDF file on close."""
 
-    def add_frame(self, acc_n: int, timestamp: float, spectrum: np.ndarray) -> None:
-        """Accumulate one received frame."""
+    def add_frame(self, acc_n: int, timestamp: float, spectra: np.ndarray) -> None:
+        """Accumulate one integration, with every product the frame carried."""
         ...
 
     def close(self) -> SinkResult:

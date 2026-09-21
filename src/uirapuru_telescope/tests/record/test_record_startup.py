@@ -27,6 +27,20 @@ def _metadata(tmp_path: Path) -> Path:
     return path
 
 
+def test_payload_products_default_to_the_whole_correlation_set() -> None:
+    """The names the file declares default to what the receiver forwards.
+
+    The recorder is told *which* products the stream carries; the frames tell it
+    how many actually arrived, and the sink only names the product axis when the
+    two agree (see ``adapters/sdhdf_writer.py``).
+    """
+    assert record._parse_products("all") == ("xx", "yy", "re_xy", "im_xy")  # type: ignore[attr-defined]
+    assert record._parse_products(None) == ("xx", "yy", "re_xy", "im_xy")  # type: ignore[attr-defined]
+    assert record._parse_products("xx") == ("xx",)  # type: ignore[attr-defined]
+    assert record._parse_products("re_xy, xx") == ("re_xy", "xx")  # type: ignore[attr-defined]
+    assert record._parse_products("flat") == ("flat",)  # type: ignore[attr-defined]
+
+
 def test_stop_handlers_exist_before_the_catalog_is_built(
     tmp_path: Path, monkeypatch: object
 ) -> None:

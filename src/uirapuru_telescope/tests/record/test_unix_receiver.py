@@ -32,7 +32,7 @@ def test_unix_receiver_decodes_frames(tmp_path) -> None:
     finally:
         receiver.close()
     assert result is not None
-    acc_n, timestamp, spectrum = result
+    acc_n, timestamp, spectra = result
     assert acc_n == 3
     assert timestamp == 42.0
-    assert spectrum.shape == (512,)
+    assert spectra.shape == (1, 512)

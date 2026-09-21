@@ -68,6 +68,12 @@ class ObservationRequest(_FrozenModel):
     spead_host: str = "127.0.0.1"
     #: False drives the design already loaded on the board (``fpg.upload``)
     upload_fpg: bool = True
+    #: which products of the payload item ``0x1800`` are recorded, in the order
+    #: they land on the product axis of the SDHDF ``data`` array: the board
+    #: carries four products per channel (``xx``/``yy``/``re_xy``/``im_xy``)
+    #: and ``("flat",)`` is the diagnostic wire order, which reproduces the
+    #: words as they arrive instead of one product of every channel
+    payload_products: tuple[str, ...] = ("xx", "yy", "re_xy", "im_xy")
     transport: Literal["udp", "unix"] = "udp"
     compression: str | None = None
     flush_interval: int | None = Field(default=None, ge=1)
@@ -197,6 +203,9 @@ class AcquisitionSpec(_FrozenModel):
     spead_port: int = Field(default=9999, ge=0, le=65535)
     #: False drives the design already loaded on the board
     upload_fpg: bool = True
+    #: which products of the payload item ``0x1800`` are recorded (``flat`` =
+    #: the wire words as they arrive, one product per name given)
+    payload_products: tuple[str, ...] = ("xx", "yy", "re_xy", "im_xy")
     transport: Literal["udp", "unix"] = "udp"
     unix_socket: str = ""
     nchannels: int = Field(default=1024, ge=1)
@@ -237,6 +246,7 @@ def build_acquisition_spec(
         spead_host=request.spead_host,
         spead_port=request.spead_port,
         upload_fpg=request.upload_fpg,
+        payload_products=tuple(request.payload_products),
         transport=request.transport,
         nchannels=request.nchannels,
         duration_s=request.duration_s,

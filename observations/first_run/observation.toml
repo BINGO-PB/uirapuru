@@ -36,12 +36,14 @@ spead_host = "10.10.20.1"
 # dest_port: the port the receiver binds, written into the design's registers
 spead_port = 8512
 upload_fpg = false                    # the board already runs this design (see README)
-# Which product of the payload item 0x1800 becomes the spectrum. The design
-# carries four products per channel, so 'flat' (the wire words) would mix them
-# into the channel axis -- measured 2026-09-21. In this setup ADC channel 0 is
-# the polarisation and channel 1 is a 50 ohm load, so 'xx' is the sky and 'yy'
-# is the load reference of the same band.
-payload_projection = "xx"
+# Which products of the payload item 0x1800 are recorded, in the order they land
+# on the product axis of the SDHDF `data` array. The design carries four per
+# channel and all four are kept: in this setup ADC channel 0 is the polarisation
+# (`xx`, the sky) and channel 1 is a 50 ohm load (`yy`, the reference of the same
+# band), while `re_xy`/`im_xy` are the cross products, ~0 by construction and
+# carrying a ~-330 count correlator offset. 'flat' would keep the wire words and
+# mix the four into the channel axis -- measured 2026-09-21, and not a spectrum.
+payload_products = ["xx", "yy", "re_xy", "im_xy"]
 
 # --- control plane runtime ---------------------------------------------------
 [control]
@@ -176,6 +178,9 @@ CENTRE_FREQUENCY = 1120.0             # MHz: o LO do DDC (o notch do espectro)
 LOW_FREQUENCY = 932.5                 # 1120 - 187,5 (375 MHz / 1024 canais)
 HIGH_FREQUENCY = 1307.5
 NUMBER_OF_CHANNELS = 1024
-NUMBER_OF_POLARISATIONS = 1           # o backend entrega um produto (xx)
+# Dimension 1 of `data` is the schema's PRODUCT_TYPE axis, sized by this field:
+# the backend delivers the four products of the payload item 0x1800 (xx, yy,
+# re_xy, im_xy) and all of them are written -- see [acquisition].payload_products
+NUMBER_OF_POLARISATIONS = 4
 CHANNEL_WIDTH = 366.2109375           # kHz, unidade declarada pelo schema
 REQUESTED_INTEGRATION_TIME = 1.0      # s: acc_len 366210 = 1,000 dump/s (medido)

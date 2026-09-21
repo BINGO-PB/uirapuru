@@ -23,10 +23,11 @@ def test_bram_source_emits_decodable_frames() -> None:
     source.open(0)
     frame = source.receive(0.0)
     assert frame is not None
-    acc_n, _timestamp, spectrum = unpack_frame(frame)
+    acc_n, _timestamp, spectra = unpack_frame(frame)
     assert acc_n == 1
-    assert spectrum.shape == (512,)
-    assert np.all(np.isfinite(spectrum))
+    # the BRAM path reads one product: a one-product frame
+    assert spectra.shape == (1, 512)
+    assert np.all(np.isfinite(spectra))
     source.close()
 
 

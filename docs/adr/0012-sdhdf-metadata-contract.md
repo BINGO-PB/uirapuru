@@ -65,6 +65,7 @@ The 375 MHz is not a claim: the ramp probe measured the comb period at
 spacing of the SPEAD heap timestamps, not the requested value),
 `controller_configuration.ACQUISITION_SOFTWARE_NAME`/`_VERSION` and the
 `metadata/software_versions` rows (one per distribution in the pipeline). It also
+names the product axis of `data` from what the stream carried (§5). It also
 checkpoints the file on a time interval — 300 s by default, `--flush-seconds` —
 because a session that only writes on close has nothing on disk to recover: an
 unattended two-hour run would hold every frame in memory until the end. With no
@@ -78,9 +79,11 @@ the one it writes — the mismatch that produced 1500-sized `flags` over a
 `observation.toml`'s `[metadata.*]` groups carry the hardware truth that the
 backend cannot measure: the band grid, the instrument (FFT length, channel
 bandwidth in **Hz**, the **SHA-256** of the `.fpg`), the receiver (one feed, one
-recorded polarisation product, the hash of the receiver diagram) and the project
+received channel, the hash of the receiver diagram) and the project
 description. The keys are checked against the schema — the plan is validated, not
-hoped for.
+hoped for. `band_parameters.NUMBER_OF_POLARISATIONS` sizes dimension 1 of
+`data`, so what it declares is the *product* count (§5), not a count of
+polarisations in the beam.
 
 ### 4. The recorded channel is a *composite* source, and the file has to say so
 
@@ -90,9 +93,39 @@ difference arm (`HH - VV`) is terminated. The recorded spectrum is therefore
 $(H+V)/\sqrt2$ — a 45° linear polarisation *formed by a hybrid*, not `H` and not
 `V`. The schema's `POLARISATION_TYPE` (`I, Q, U, V, RR, LL, RL, LR, XX, YY`)
 cannot express a composite source, and its default `XRYR` is not in that list
-either, so the field is left **undeclared** here rather than asserted.
+either, so the field is left **undeclared** here rather than asserted. With four
+products on dimension 1 (§5) asserting one polarisation there would be worse,
+and the names live in the `data` dataset's own `PRODUCT_TYPE` attribute instead.
 
-### 5. What the engine owes (proposed to BINGO_SDHDF)
+### 5. Every product the board sends is recorded, on the product axis
+
+The payload item `0x1800` carries **four products per channel** — `XX`, `YY`,
+`Re XY*`, `Im XY*` — and one frame is one integration of all of them: the sink
+writes them on **dimension 1 of `data`**, the axis the schema itself labels
+`PRODUCT_TYPE` ("Product type, data array dimension 1") and sizes through
+`band_parameters.NUMBER_OF_POLARISATIONS`, now `4`. Dropping the cross products
+was a choice of the writer, not of the format — and the two halves of the cross
+are what carries the phase a magnitude-only `xx` cannot.
+
+Dimension 3 is the schema's *phase bin* (`PHASE_BIN`, `NUMBER_OF_BINS`), so it
+stays at 1: reusing it for products would misread every consumer that looks for
+pulsar bins there.
+
+The axis is named where the schema allows it: the `data` dataset's **own
+`PRODUCT_TYPE` attribute** carries the list the session declared
+(`xx,yy,re_xy,im_xy`), and only when that list counts what the stream delivered —
+otherwise the axis stays unnamed and the sink warns. `POLARISATION_TYPE` cannot
+do this job at `|S4` (see §4).
+
+The selection belongs to the session and travels the whole chain: the plan's
+`[acquisition] payload_products` → `uirapuru-orchestrator --payload-products` →
+both `uirapuru-acquire` (which products to project, one row per product per
+frame) and `uirapuru-record` (which names to declare). The default is every
+product; `flat` — the words as they arrive, which mixes the four into the
+channel axis — remains available as a diagnostic and is never combined with
+names.
+
+### 6. What the engine owes (proposed to BINGO_SDHDF)
 
 | change | why |
 |---|---|
@@ -100,6 +133,7 @@ either, so the field is left **undeclared** here rather than asserted.
 | `primary_header.RECEIVER`: `|S8` → `|S32` | `UIRAPURU_REC_01` arrives as `UIRAPURU`; revisit `INSTRUMENT`/`OBSERVER`/`TELESCOPE`/`PROJECT_ID` (`|S8`) |
 | `primary_header.DATE`: `|S4` with unit `YYYY-MM-DD-hh:mm:ss` → `|S19` | the schema contradicts itself; the field stays at the marker |
 | `band_parameters.LABEL`: `|S4` → `|S16` | `band_0` does not fit |
+| `band_parameters.POLARISATION_TYPE`: `|S4` → a product-type list | it cannot describe a correlator's set (`xx,yy,re_xy,im_xy`); the file uses the `data` dataset's `PRODUCT_TYPE` attribute in the meantime |
 | a **channel-source** field or table | to declare each backend channel's origin and its composition, hybrids included |
 | decide the `None` marker | whether an absent string should be `b"None"`, empty, or the field's default |
 
@@ -111,24 +145,33 @@ either, so the field is left **undeclared** here rather than asserted.
   `mem_right_0_1`, past the last mapped block, which is what produced the
   `Wishbone timeout` that looked like a wedged board. The model maps
   `mem_left_0_0`/`_0_1` to the **xx** accumulator and `mem_right_*` to **yy**.
-- **The two halves are interleaved bins.** Each 512-word block has the notch (the
-  DDC's LO) at *its own* middle, so `interleave(left_0_0, left_0_1)` — the
-  recipe in `pipelines/python/inpe_decimation8_1k.py` — is the ascending
-  1024-channel order, and the payload already arrives *centred*: the extra
-  `[::-1]` + `fftshift` of that script would rotate the band by half.
-- **The mirror axis.** The ramp's spectrum is symmetric about channel 510 to four
-  digits (`xx[0] == xx[1020]`, `xx[1] == xx[1019]`, asymmetry index 0.0000): the
-  band is very nearly its own mirror, so the *direction* of the axis may not be a
-  property of a magnitude spectrum at all. The test is a signal whose frequency
-  is known independently — a CW tone, or the **GNSS** allocations inside the band
-  (GPS L2 at 1227.60 MHz, GLONASS L2 ≈ 1246 MHz, Galileo E5b / BeiDou B2 at
-  1207.14 MHz): under "channel 0 = 932.5 MHz" that near-contiguous 1197–1260 MHz
-  plateau lands in channels 721–894, and inverted it lands in 129–302. The
-  13-minute reconnaissance could **not** separate them — see below — so the
-  direction stays open, and if the halves are mirrors of each other the direction
-  becomes a convention (the DDC's mix sign and the FFT's bin order) whose sign
-  lives in the *cross* products (`im_xy` is antisymmetric about the centre, and
-  the SDHDF carries only `xx` today).
+- **The two halves are interleaved bins.** Each 512-word block carries one
+  *product* and every other bin: the feature that falls at the middle of *both*
+  blocks would sit at their *edges* if the blocks were the two halves of the
+  band. So `interleave(left_0_0, left_0_1)` — the recipe in
+  `pipelines/python/inpe_decimation8_1k.py` — is the array the script reads.
+- **That array is not in channel order (decided, 2026-09-21).** Its middle holds
+  the two *band edges*, folded: the DDC runs the full 375 MHz (`resampler 0`), so
+  its two decimation-filter transitions must fall inside the span, and the only
+  in-band instrumental feature is a wide, flat-bottomed depression centred on
+  channel 511 — 128 channels (47 MHz) at 52 % of the band's median in the 2 h sky
+  product, 108 channels below 75 % with the bottom at 29 % in the ramp capture.
+  The ends of the array are the flattest, brightest part, i.e. the DDC centre
+  (1120 MHz), and no analogue band edge shows anywhere in the span. What puts a
+  frame on the ascending axis this metadata declares is the presentation of the
+  controller script — `np.fft.fftshift(samples[::-1])`, the software half of the
+  convention whose hardware half is the `fft_shift` register (`0x800f5074`,
+  written as `1023` by the profile and by the script). The decoder now applies it:
+  `uirapuru_acquire.receiver.payload.reorder_frequency`.
+- **The *sign* of the axis is still a convention.** The shape's mirror symmetry
+  cannot settle it — reversing the array moves the fold by one bin, which is what
+  the `1023` register value is for. It is decidable because the two halves are
+  *not* conjugate copies: in the 2 h sky product the narrow lines have no mirror
+  twin (1024-i and 1023-i stay at +0.1..1.9 sigma while the lines reach
+  +9 sigma) and the global asymmetry is 3.4 % against 0.3 % for the ramp. A
+  signal of known frequency closes it: a CW tone, or the **GNSS/DME** allocations
+  that fill 1164–1240 MHz (Galileo E5b / BeiDou B2 at 1207.14 MHz, GPS L2 at
+  1227.60 MHz).
 
 ## What the rehearsals found (2026-09-21)
 
@@ -146,10 +189,11 @@ this repository alone:
    disagreement logged; the *instrument* time needs its own fix, and until then
    a per-integration timestamp in a product would inherit the wrong scale.
 2. **`flags`/`weights` keep the engine's template dimensions** —
-   `(1, 2, 1500, 1)` against `data`'s `(n, 1, 1024, 1)`. The band's metadata is
-   right (1024 channels, one product); the data arrays are sized by the schema
-   template in the engine's `build_document`, so a band that is not 1500 × 2
-   stays internally inconsistent. Engine side.
+   `(1, 2, 1500, 1)` against `data`'s `(n, 4, 1024, 1)`. The band's metadata is
+   right (1024 channels, four products); the flag/weight arrays are sized by the
+   schema template in the engine's `build_document`, so a band that is not
+   1500 × 2 stays internally inconsistent — and with a product axis of 4 the
+   mismatch is on both the channel and the product dimension. Engine side.
 3. **The acquisition step does not configure the board.** The acquisition
    service dies with `ModuleNotFoundError: No module named 'casperfpga'`
    (`uirapuru_acquire/skarab/adapters/casperfpga_adapter.py`) and the session
@@ -172,6 +216,9 @@ this repository alone:
 - The product is self-consistent: one channel count, an axis that matches the
   data, counts that match the frames, timestamps that exist, and the software
   identity recorded.
+- **Nothing the board measured is thrown away on the way in:** the four
+  products of the correlator are all in the file, named on the product axis, so a
+  calibration or a phase analysis does not have to go back to the raw payload.
 - Until the engine changes land, `OBSERVATION_TYPE` and `RECEIVER` remain
   truncated and `DATE` remains at the marker: the file is honest about what it
   cannot yet say, rather than wrong about what it can.

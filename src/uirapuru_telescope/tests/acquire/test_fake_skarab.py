@@ -35,7 +35,7 @@ def test_fake_frame_source_emits_decodable_frames() -> None:
     source.open(0)
     frame = source.receive(0.0)
     assert frame is not None
-    acc_n, _ts, spectrum = unpack_frame(frame)
+    acc_n, _ts, spectra = unpack_frame(frame)
     assert acc_n >= 1
-    assert spectrum.shape == (512,)
+    assert spectra.shape == (1, 512)
     controller.stop()

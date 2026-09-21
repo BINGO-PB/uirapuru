@@ -73,6 +73,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Do not reprogram the FPGA; drive it as it is",
     )
+    parser.add_argument(
+        "--payload-products",
+        default="all",
+        help=(
+            "Products of the payload item 0x1800 to record, in the order they "
+            "land on the product axis of the SDHDF data array: 'all' (every "
+            "product the board sends), 'flat' (the wire words, a diagnostic) or "
+            "a comma-separated subset of xx,yy,re_xy,im_xy"
+        ),
+    )
     parser.add_argument("--db-url", help="Catalog database URL forwarded to uirapuru_record")
     parser.add_argument(
         "--backend",
@@ -170,6 +180,9 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.transport == "unix":
         record_cmd += ["--transport", "unix", "--unix-socket", args.unix_socket]
+    # the recorder needs the product *names*, not just their count: they are what
+    # the SDHDF data array declares on its product axis (PRODUCT_TYPE)
+    record_cmd += ["--payload-products", args.payload_products]
     if args.flush_interval:
         record_cmd += ["--flush-interval", str(args.flush_interval)]
     if args.compression:
@@ -261,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
             str(args.nchannels),
             "--n-pols",
             str(args.n_pols),
+            "--payload-products",
+            args.payload_products,
         ]
         if args.transport == "unix":
             acquire_cmd += ["--transport", "unix", "--unix-socket", args.unix_socket]

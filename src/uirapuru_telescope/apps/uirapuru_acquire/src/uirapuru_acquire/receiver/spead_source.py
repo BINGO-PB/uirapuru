@@ -30,6 +30,7 @@ import logging
 import socket
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -37,8 +38,8 @@ import numpy as np
 from uirapuru_acquire.frame import pack_frame
 from uirapuru_acquire.receiver.payload import (
     DEFAULT_WORD_DTYPE,
-    FLAT_PROJECTION,
     PAYLOAD_WORD_BYTES,
+    PRODUCTS,
     PayloadLayout,
 )
 from uirapuru_acquire.receiver.spead_packets import AssembledHeap, HeapAssembler
@@ -126,7 +127,7 @@ class SpeadFrameSource:
         payload_dtype: str = DEFAULT_WORD_DTYPE,
         payload_word_bytes: int = PAYLOAD_WORD_BYTES,
         layout: PayloadLayout | None = None,
-        payload_projection: str = FLAT_PROJECTION,
+        payload_products: Sequence[str] = PRODUCTS,
         chunk_frames: int = 64,
         ring_heaps: int = 1024,
         logger: logging.Logger | None = None,
@@ -137,7 +138,7 @@ class SpeadFrameSource:
         #: four products per channel, with the transport byte order still pending
         #: a ``.pcap``.
         self._layout = layout if layout is not None else PayloadLayout(word_dtype=payload_dtype)
-        self._payload_projection = payload_projection
+        self._payload_products = tuple(payload_products)
         self._payload_word_bytes = int(payload_word_bytes)
         self._chunk_frames = max(1, int(chunk_frames))
         #: How many heaps may be open at once while their packets arrive; the
@@ -236,6 +237,10 @@ class SpeadFrameSource:
         the board, ``nchannels x 4 products x 4 bytes`` (see the module
         docstring of ``receiver/spead_packets.py``); a heap shorter than one
         payload word has nothing to decode and is counted as dropped.
+
+        The frame carries **every product the session selected** (one row per
+        product, in the selection's order), so the recording side does not have
+        to choose what to keep: see ``receiver/payload.py``.
         """
         raw = heap.payload
         self._last_payload = raw
@@ -243,11 +248,11 @@ class SpeadFrameSource:
             self._dropped += 1
             return None
         self._payload_bytes += len(raw)
-        spectrum = self._layout.spectrum(raw, self._nchannels, self._payload_projection)
+        spectra = self._layout.spectra(raw, self._nchannels, self._payload_products)
         timestamp = self._timestamp_seconds(heap.immediates)
         self._frames += 1
         self._heaps += 1
-        return bytes(pack_frame(heap.cnt, timestamp, spectrum))
+        return bytes(pack_frame(heap.cnt, timestamp, spectra))
 
     def _timestamp_seconds(self, immediates: dict[int, int]) -> float:
         """Rebuild a UNIX timestamp from the INAF immediates of one heap."""
@@ -276,6 +281,10 @@ class SpeadFrameSource:
         if self._last_payload is None:
             return None
         return self._layout.channels(self._last_payload)
+
+    def products(self) -> tuple[str, ...]:
+        """The product names this receiver forwards, in the frame's own order."""
+        return self._payload_products
 
     def stats(self) -> SpeadStats:
         """Snapshot of the receiver counters."""

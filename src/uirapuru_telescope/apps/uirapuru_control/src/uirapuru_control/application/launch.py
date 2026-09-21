@@ -168,6 +168,11 @@ def build_orchestrator_args(
     args += ["--spead-dest-port", str(spec.spead_port)]
     if not spec.upload_fpg:
         args.append("--no-upload")
+    # which products of the payload become the recorded spectrum is a fact of
+    # the design (the board carries four products per channel), so the plan
+    # decides it -- and the recording client repeats it, because the product
+    # axis of the SDHDF ``data`` array has to say which product each row is
+    args += ["--payload-products", ",".join(spec.payload_products)]
     if spec.flush_interval is not None:
         args += ["--flush-interval", str(spec.flush_interval)]
     if spec.compression:

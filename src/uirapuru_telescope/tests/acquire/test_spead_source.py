@@ -17,6 +17,11 @@ import numpy as np
 import pytest
 
 from uirapuru_acquire.frame import pack_frame, unpack_frame
+from uirapuru_acquire.receiver.payload import (
+    FLAT_PROJECTION,
+    PRODUCTS,
+    reorder_frequency,
+)
 from uirapuru_acquire.receiver.spead_source import (
     SpeadFrameSource,
     buffer_warning,
@@ -83,7 +88,15 @@ def test_granted_receive_buffer_reports_the_kernel_value() -> None:
 
 def test_decodes_frames_sent_over_spead() -> None:
     port = _free_udp_port()
-    source = SpeadFrameSource(nchannels=_NCHANNELS, n_pols=1, payload_word_bytes=PAYLOAD_WORD_BYTES)
+    # the flat view is the one that carries the payload words unchanged, which
+    # is what this round trip is about: the values survive the plumbing. The
+    # product axis is asserted by the tests below.
+    source = SpeadFrameSource(
+        nchannels=_NCHANNELS,
+        n_pols=1,
+        payload_word_bytes=PAYLOAD_WORD_BYTES,
+        payload_products=(FLAT_PROJECTION,),
+    )
     source.open(port)
     server = SpeadStreamServer(nchannels=_NCHANNELS, n_pols=1, sync_time=_SYNC_TIME)
     server.open("127.0.0.1", port)
@@ -99,10 +112,10 @@ def test_decodes_frames_sent_over_spead() -> None:
 
     assert len(frames) == len(spectra)
     for index, frame in enumerate(frames):
-        acc_n, timestamp, spectrum = unpack_frame(frame)
+        acc_n, timestamp, decoded = unpack_frame(frame)
         assert acc_n == 100 + index
         assert timestamp == pytest.approx(_SYNC_TIME + index, abs=0.01)
-        np.testing.assert_allclose(spectrum, spectra[index], rtol=1e-6)
+        np.testing.assert_allclose(decoded[0], spectra[index], rtol=1e-6)
     assert stats.heaps == len(spectra)
     assert stats.frames == len(spectra)
     assert stats.dropped == 0
@@ -199,15 +212,63 @@ def test_product_projection_feeds_the_urpu_spectrum() -> None:
         nchannels=_NCHANNELS,
         n_pols=1,
         payload_word_bytes=PAYLOAD_WORD_BYTES,
-        payload_projection="xx",
+        payload_products=("xx",),
     )
     sent = np.array([4, 1, 2, 7, 3, 5, 6, 8], dtype="f4")
     frames = _round_trip(source, sent)
 
     assert len(frames) == 1
-    _acc_n, _timestamp, spectrum = unpack_frame(frames[0])
-    # "xx" takes the first word of every four-word channel, so with the flat
-    # fake payload it keeps words 0 and 4 -- the flat projection would carry
-    # all eight values instead.
-    np.testing.assert_allclose(spectrum, [4.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    assert spectrum[1] != sent[1]
+    _acc_n, _timestamp, spectra = unpack_frame(frames[0])
+    # The fake emitter writes a flat product-major payload, so "xx" collects the
+    # first word of every four-word channel, the band is put in the order of the
+    # SDHDF axis (see ``receiver/payload.py``), and the frame is the first
+    # ``_NCHANNELS`` of that -- a slice of the ascending band, not of the wire.
+    # The flat projection would carry the wire words instead.
+    products = source.last_products()
+    assert products is not None
+    assert spectra.shape == (1, _NCHANNELS)
+    np.testing.assert_allclose(spectra[0], reorder_frequency(products["xx"])[:_NCHANNELS])
+    assert spectra[0][1] != sent[1]
+
+
+def test_every_product_of_the_payload_reaches_the_frame() -> None:
+    """The default forwards the whole correlation set, not one product of it.
+
+    The four products are one integration, so they travel in one frame, in the
+    payload's own product order -- that order is the product axis the SDHDF
+    ``data`` array gets (see ``receiver/payload.py``).
+    """
+    source = SpeadFrameSource(nchannels=_NCHANNELS, n_pols=1, payload_word_bytes=PAYLOAD_WORD_BYTES)
+    sent = np.arange(_NCHANNELS, dtype="f4") + 1.0
+    frames = _round_trip(source, sent)
+
+    assert len(frames) == 1
+    _acc_n, _timestamp, spectra = unpack_frame(frames[0])
+    assert spectra.shape == (len(PRODUCTS), _NCHANNELS)
+
+    products = source.last_products()
+    assert products is not None
+    for index, name in enumerate(PRODUCTS):
+        # the fake emitter packs one product per block, so the decoder reads the
+        # same band back for every row -- what matters here is the row order
+        expected = reorder_frequency(products[name])[:_NCHANNELS]
+        np.testing.assert_allclose(spectra[index], expected)
+
+
+def test_a_flat_session_sends_one_row_of_wire_words() -> None:
+    source = SpeadFrameSource(
+        nchannels=_NCHANNELS,
+        n_pols=1,
+        payload_word_bytes=PAYLOAD_WORD_BYTES,
+        payload_products=(FLAT_PROJECTION,),
+    )
+
+    frames = _round_trip(source, np.arange(_NCHANNELS, dtype="f4"))
+
+    assert len(frames) == 1
+    _acc_n, _timestamp, spectra = unpack_frame(frames[0])
+    assert spectra.shape == (1, _NCHANNELS)
+    raw = source.last_payload()
+    assert raw is not None
+    words = np.frombuffer(raw, dtype=">u4")[:_NCHANNELS].astype("f4")
+    np.testing.assert_allclose(spectra[0], words)

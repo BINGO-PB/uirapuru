@@ -87,6 +87,20 @@ class Acquisition(_FrozenModel):
     spead_port: int = Field(default=9999, ge=0, le=65535)
     #: False drives the design already loaded on the board (``fpg.upload``)
     upload_fpg: bool = True
+    #: Which products of the payload item ``0x1800`` are recorded, in the order
+    #: they land on the product axis of the SDHDF ``data`` array. The design
+    #: carries **four products per channel** (``xx``, ``yy``, ``re_xy``,
+    #: ``im_xy``) and the default records all of them; ``("flat",)`` is the
+    #: diagnostic wire order -- the words as they arrive, which mixes the four
+    #: products into the channel axis -- and cannot be combined with names.
+    #: What each product means is hardware: in the first_run setup ``xx`` is the
+    #: polarisation and ``yy`` is a 50 ohm load
+    payload_products: tuple[Literal["flat", "xx", "yy", "re_xy", "im_xy"], ...] = (
+        "xx",
+        "yy",
+        "re_xy",
+        "im_xy",
+    )
 
 
 class Mezzanine(_FrozenModel):
@@ -252,6 +266,7 @@ def build_observation_requests(plan: ObservationPlan) -> list[ObservationRequest
             spead_host=acquisition.spead_host,
             spead_port=acquisition.spead_port,
             upload_fpg=acquisition.upload_fpg,
+            payload_products=tuple(acquisition.payload_products),
             transport=acquisition.stream_transport,
             calibration_mode=obs.mode,
             # the catalog names the board after the ``backend`` inventory row,

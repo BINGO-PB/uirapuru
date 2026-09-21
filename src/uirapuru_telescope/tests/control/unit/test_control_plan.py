@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from uirapuru_control.domain.models import build_acquisition_spec
 from uirapuru_control.domain.plan import (
     build_observation_requests,
     load_observation_plan,
@@ -128,6 +129,32 @@ def test_parse_skarab_defaults_are_empty_and_safe() -> None:
     skarab = parse_observation_plan({}).settings().skarab
     assert (skarab.script, skarab.python, skarab.payload) == ("", "", "")
     assert skarab.timeout_s == 300.0
+
+
+def test_the_request_carries_the_products_of_the_payload() -> None:
+    """Four products per channel: the plan says which ones are recorded."""
+    plan = parse_observation_plan(
+        {
+            "acquisition": {"payload_products": ["xx", "re_xy"]},
+            "observations": [{"id": "01", "name": "sky"}],
+        }
+    )
+
+    request = build_observation_requests(plan)[0]
+
+    assert request.payload_products == ("xx", "re_xy")
+    # and it reaches the acquisition spec, which builds the orchestrator argv
+    spec = build_acquisition_spec(request, output_path="/tmp/o.hdf")
+    assert spec.payload_products == ("xx", "re_xy")
+
+
+def test_the_products_default_to_the_whole_correlation_set() -> None:
+    """A plan that says nothing records all four products, not one of them."""
+    plan = parse_observation_plan({"observations": [{"id": "01", "name": "sky"}]})
+
+    request = build_observation_requests(plan)[0]
+
+    assert request.payload_products == ("xx", "yy", "re_xy", "im_xy")
 
 
 def test_the_request_carries_the_upload_decision() -> None:

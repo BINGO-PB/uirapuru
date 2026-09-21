@@ -32,22 +32,83 @@ complement while the transport itself stays unsigned. This also explains the
 eight ``vacc_barrel_*`` accumulators of the SYSGEN model (the model and the
 original controller script are no longer versioned here).
 
-Still open (a short ``.pcap`` settles it)
------------------------------------------
-1. **byte order** inside each 32-bit word (``>u4`` vs ``<u4``) -- the only
-   parameter left in :class:`PayloadLayout`;
-2. **channels per heap**: ``8192 B`` is 2048 words = **512 channels** of four
-   products, which does *not* match ``nchannels = 1024`` of the observation
-   plan -- either the SPEAD path carries 512 channels per heap, or one heap
-   holds only part of the band;
-3. **frequency order against the BRAM path**: the controller script reads
-   ``mem_left_0_*``, interleaves the two blocks and applies
-   ``np.fft.fftshift(samples[::-1])``; whether a SPEAD payload is the same
-   memory image (and therefore owes the same treatment) is unconfirmed.
+Confirmed on the wire (2026-09-21, `first_run_dec8_1k` on the real board)
+-------------------------------------------------------------------------
+A capture of the live stream (`tests/acquire/data/inaf_2026-09-21_20pkts.bin`,
+two packets per heap) plus a **ramp probe** (`adc.data_mode: ramp`) settled:
 
-``tests/acquire/test_spead_payload_inaf_pending.py`` holds the conformance
-tests that the capture will unlock; ``tests/acquire/test_spead_payload.py``
-only tests this module against itself.
+1. **byte order is ``>u4``**: decoding the capture as ``>u4`` gives ``XX``/``YY``
+   counts with no negative value at all and cross products signed around zero --
+   the properties of the layout above;
+2. **one heap is one full frame**: 2 packets of 8192 B = **16384 B = 1024
+   channels x 4 products x 4 B**, i.e. ``nchannels = 1024`` of the plan, with
+   two channels per 8-word cycle (``CHANNELS_PER_CYCLE``);
+3. **the product order inside a cycle is the one above**: the ramp probe shows
+   ``[auto, auto, cross, cross]`` repeating for the second channel, and the
+   autos are ~6 orders of magnitude above the crosses.
+
+What the products mean is *hardware*, not format: in the first_run setup ADC
+channel 0 is a polarisation and channel 1 is a 50 ohm load, which is why ``YY``
+reproduces the shape of ``XX`` (same receiver bandpass, including the fold of the
+two band-edge transitions at channel 511) at a ratio of ~1.09 -- the load is the
+useful reference, and
+``re_xy``/``im_xy`` are ~0 by construction (a signal correlated with a load).
+Note ``re_xy`` carries a constant offset of ~-330 counts: a correlator bias, not
+noise.
+
+Frequency order (decided 2026-09-21, from the sky itself)
+--------------------------------------------------------
+The payload is **not** in channel order: it is the raw bin order of the FFT,
+and that order puts the two *band edges* in the middle of the array. The design
+runs the DDC over its full 375 MHz (``resampler 0``), so its two
+decimation-filter transitions have to land inside the span; the only in-band
+instrumental feature is a wide, flat-bottomed depression centred on channel 511
+-- 128 channels (47 MHz) at 52 % of the band's median in the 2 h sky product,
+108 channels below 75 % with the bottom at 29 % in the ramp capture. That is two
+~20 MHz transitions folded back to back at the +/-Nyquist pair, not a LO notch.
+The ends of the array are the flattest, brightest part (the DDC centre,
+1120 MHz), and no analogue band edge shows anywhere in the span::
+
+    wire order:  index 0         1120 MHz           (LO, DDC centre)
+                 index 511 / 512 1307.5 / 932.5 MHz  (band edges, folded)
+                 index 1023      1120 MHz
+
+The collaboration's controller script presents the band as
+``np.fft.fftshift(samples[::-1])`` -- the *software* half of a convention whose
+*hardware* half is the ``fft_shift`` register (``0x800f5074``, written as
+``1023`` by the device profile and by the script alike).
+:func:`reorder_frequency` is that step, and :meth:`PayloadLayout.spectrum`
+applies it to every product projection, so a decoded frame sits on the ascending
+axis the SDHDF metadata declares (932.683 -> 1307.317 MHz). Two caveats:
+
+1. the **sign** of the axis is a convention, not yet a measurement: the fold
+   cannot fix it (reversing the array moves it by one bin, which is what the
+   ``1023`` register value is for). Confirming it needs a signal of known
+   frequency -- a CW tone, or the GNSS/DME allocations around 1164--1240 MHz;
+2. :data:`FLAT_PROJECTION` is never reordered: it is the raw wire view for
+   diagnostics, and taking it as a spectrum mixes the four products (the third
+   block holds signed cross products read as unsigned counts).
+
+The 2 h sky product also settled the redundancy question: its narrow lines have
+no mirror twin (1024-i and 1023-i stay at +0.1..1.9 sigma while the lines reach
++9 sigma, and the global asymmetry is 3.4 % against 0.3 % for the ramp), so the
+two halves are independent frequencies -- no real-FFT duplication to hide behind,
+and the direction is decidable with an absolute frequency reference.
+
+What is asserted where: the layout and the reorder by
+``tests/acquire/test_spead_payload.py``, the wire facts by
+``tests/acquire/test_spead_packets.py``, and the frequency order against the
+capture by ``tests/acquire/test_spead_payload_inaf_pending.py``.
+
+All four products are recorded (2026-09-21)
+-------------------------------------------
+The four products are one *integration* of one channel set, not four
+observations: the recorder writes them on the product axis of the SDHDF ``data``
+array (dimension 1, ``PRODUCT_TYPE``), so the file keeps the cross products the
+earlier sessions threw away. :meth:`PayloadLayout.spectra` is the projection
+that produces that axis, and :func:`parse_products` parses the session's
+selection (``all``, ``flat``, or a comma-separated subset of
+:data:`PRODUCTS`, in the order given).
 
 # BINGO Collaboration
 # @BINGO-PB
@@ -55,6 +116,7 @@ only tests this module against itself.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -91,12 +153,27 @@ DEFAULT_WORD_DTYPE = ">u4"
 #: Projection that keeps the flat word order of the payload.
 FLAT_PROJECTION = "flat"
 
+#: Selection meaning "every product the payload carries".
+ALL_PRODUCTS = "all"
+
 PayloadInput = bytes | bytearray | memoryview | np.ndarray
 
 
 def signed_view_dtype(word_dtype: np.dtype) -> np.dtype:
     """Return the two's-complement dtype of the same width and byte order."""
     return np.dtype(f"i{word_dtype.itemsize}").newbyteorder(word_dtype.byteorder)
+
+
+def reorder_frequency(spectrum: np.ndarray) -> np.ndarray:
+    """Return ``spectrum`` on the ascending axis the SDHDF metadata declares.
+
+    The raw bin order of this design folds the two band edges into the middle of
+    the array (see the module docstring), and the collaboration presents the band
+    as ``np.fft.fftshift(samples[::-1])`` -- the same expression the controller
+    script applies to the readout BRAMs. This function is that step, and nothing
+    else: it permutes, it does not scale or filter.
+    """
+    return np.fft.fftshift(np.asarray(spectrum)[::-1])
 
 
 def as_bytes(payload: PayloadInput) -> bytes:
@@ -106,13 +183,42 @@ def as_bytes(payload: PayloadInput) -> bytes:
     return bytes(payload)
 
 
+def parse_products(text: str) -> tuple[str, ...]:
+    """Parse a product selection into the names to project, in the given order.
+
+    ``"all"`` (or an empty string) selects every product the payload carries,
+    :data:`FLAT_PROJECTION` selects the raw wire words, and anything else is a
+    comma-separated list of product names. The order is preserved: it is the
+    order the products will have on the product axis of the recorded product.
+    """
+    value = text.strip()
+    if value in ("", ALL_PRODUCTS):
+        return PRODUCTS
+    products = tuple(part.strip() for part in value.split(",") if part.strip())
+    if not products:
+        return PRODUCTS
+    if FLAT_PROJECTION in products:
+        if products != (FLAT_PROJECTION,):
+            raise ValueError(
+                f"{FLAT_PROJECTION!r} is the whole payload: it cannot be combined "
+                "with a product name"
+            )
+        return products
+    unknown = [name for name in products if name not in PRODUCTS]
+    if unknown:
+        raise ValueError(
+            f"unknown payload product(s) {', '.join(unknown)}: use {ALL_PRODUCTS!r}, "
+            f"{FLAT_PROJECTION!r} or a comma-separated subset of {', '.join(PRODUCTS)}"
+        )
+    return products
+
+
 @dataclass(frozen=True)
 class PayloadLayout:
     """Layout of the payload carried by the SPEAD item ``0x1800``.
 
     The layout is decided (see the module docstring): ``channels x 4 products``
-    in the order :data:`PRODUCTS`. The single parameter left is the transport
-    dtype, because the byte order inside each word is still pending a ``.pcap``.
+    in the order :data:`PRODUCTS`, plus the frequency convention of the design.
 
     Parameters
     ----------
@@ -121,9 +227,16 @@ class PayloadLayout:
         ``struct.unpack(">%dL", ...)`` reads of the controller script
         (``Observations/Uirapuru_24h_31082026/uirapuru_decimation8_1k.py``);
         the little-endian alternative is unverified.
+    reorder:
+        Apply :func:`reorder_frequency` to the product projections, so that a
+        decoded frame is on the ascending axis the SDHDF metadata declares
+        (932.683 -> 1307.317 MHz). Set it to ``False`` only to look at the raw
+        bin order -- the products archived before 2026-09-21 are on that order.
+        The :data:`FLAT_PROJECTION` is never reordered.
     """
 
     word_dtype: str = DEFAULT_WORD_DTYPE
+    reorder: bool = True
 
     @property
     def dtype(self) -> np.dtype:
@@ -184,22 +297,55 @@ class PayloadLayout:
         """Project the payload onto ``n_channels`` float32 samples.
 
         ``projection`` is either :data:`FLAT_PROJECTION` (the words in wire
-        order, what the receiver has always forwarded downstream) or one of
-        :data:`PRODUCTS` -- ``"xx"`` for the total-power X spectrum, and so on.
-        The result is zero-padded to ``n_channels``: how many channels a heap
-        carries is still open (see the module docstring).
+        order, for diagnostics: it mixes the four products and is *not*
+        reordered) or one of :data:`PRODUCTS` -- ``"xx"`` for the total-power X
+        spectrum, and so on. A product projection is reordered onto the
+        ascending axis unless ``reorder=False`` (see :func:`reorder_frequency`).
+        The result is zero-padded to ``n_channels``: a dump of this design
+        carries 1024 channels, one heap per dump.
+
+        See :meth:`spectra` for more than one product at once.
         """
-        if projection == FLAT_PROJECTION:
+        names = (FLAT_PROJECTION,) if projection == FLAT_PROJECTION else (projection,)
+        # one projection is one row: the caller gets the plain 1-D spectrum
+        return self.spectra(payload, n_channels, names).reshape(-1)
+
+    def spectra(
+        self,
+        payload: PayloadInput,
+        n_channels: int,
+        products: Sequence[str] = PRODUCTS,
+    ) -> np.ndarray:
+        """Project the payload onto ``len(products) x n_channels`` float32 samples.
+
+        This is the shape the recorder writes on the product axis of the SDHDF
+        ``data`` array: row ``i`` is the spectrum of ``products[i]``, in the
+        order asked for, and every row follows the same rules as
+        :meth:`spectrum` (the auto-correlations unsigned, the crosses signed,
+        the product projections reordered onto the SDHDF axis and zero-padded to
+        ``n_channels``).
+
+        ``("flat",)`` is the diagnostic exception: a single row of the raw wire
+        words, never reordered.
+        """
+        names = tuple(products)
+        values = np.zeros((len(names), int(n_channels)), dtype="f4")
+        if names == (FLAT_PROJECTION,):
             words = np.frombuffer(as_bytes(payload), dtype=self.dtype)
-        else:
-            parts = self.channels(payload)
-            if projection not in parts:
-                raise ValueError(
-                    f"unknown payload projection {projection!r}; "
-                    f"use {FLAT_PROJECTION!r} or one of {list(PRODUCTS)}"
-                )
-            words = parts[projection]
-        values = np.zeros(int(n_channels), dtype="f4")
-        size = min(words.size, values.size)
-        values[:size] = words[:size].astype("f4")
+            size = min(words.size, values.shape[1])
+            values[0, :size] = words[:size].astype("f4")
+            return values
+        parts = self.channels(payload)
+        unknown = [name for name in names if name not in parts]
+        if unknown:
+            raise ValueError(
+                f"unknown payload product(s) {', '.join(unknown)}; "
+                f"use {FLAT_PROJECTION!r} or one of {list(PRODUCTS)}"
+            )
+        for index, name in enumerate(names):
+            column = parts[name]
+            if self.reorder:
+                column = reorder_frequency(column)
+            size = min(column.size, values.shape[1])
+            values[index, :size] = column[:size].astype("f4")
         return values

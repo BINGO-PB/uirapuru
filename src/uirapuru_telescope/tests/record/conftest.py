@@ -39,13 +39,15 @@ def write_metadata(path: Path) -> Path:
         "beam": {"LABEL": "beam_0", "ALT": 0.0, "AZ": 0.0},
         # the decimation-8 design's grid: 1024 channels of 375 MHz centred on
         # 1120 MHz. ``CHANNEL_WIDTH`` is declared in kHz by the schema.
+        # dimension 1 of ``data`` is the schema's PRODUCT_TYPE axis: this design
+        # records the four products of the payload item 0x1800
         "band": {
             "LABEL": "band",
             "CENTRE_FREQUENCY": 1120.0,
             "LOW_FREQUENCY": 932.5,
             "HIGH_FREQUENCY": 1307.5,
             "NUMBER_OF_CHANNELS": 1024,
-            "NUMBER_OF_POLARISATIONS": 1,
+            "NUMBER_OF_POLARISATIONS": 4,
             "CHANNEL_WIDTH": 366.2109375,
         },
     }

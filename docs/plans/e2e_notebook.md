@@ -358,7 +358,7 @@ que também é o que o contrato INAF pede (o stream **não** leva descriptors).
 |-----------|--------------------------|
 | **payload cru** | `0x1800` é declarado como item **endereçado** (`(payload_word_bytes,)` de `u1`) e o `spead2` monta os bytes a partir dos immediates de bookkeeping (`0x8003` offset / `0x8004` comprimento), que **nunca** chegam ao item group: `group["payload"].value` já é o payload remontado |
 | **payload em bytes** | os bytes remontados são guardados **verbatim** (`last_payload()`) antes de qualquer decodificação |
-| **payload → produtos** | `PayloadLayout.channels()` devolve os quatro produtos (`xx`, `yy`, `re_xy`, `im_xy`) por canal; `PayloadLayout.spectrum()` projeta um deles (ou a ordem crua) no espectro `URPU` (ver `receiver/payload.py`) |
+| **payload → produtos** | `PayloadLayout.channels()` devolve os quatro produtos (`xx`, `yy`, `re_xy`, `im_xy`) por canal; `PayloadLayout.spectra()` projeta **todos** os produtos selecionados na sessão (uma linha por produto, na ordem escolhida) e `spectrum()` projeta um deles — ou a ordem crua — sozinho (ver `receiver/payload.py`) |
 | **ids** | immediates são declarados com o id **lógico** (`id & ~0x8000`): o spead2 remove o bit ao decodificar (`0x9009` → `0x1009`). O payload mantém `0x1800` |
 | **ring buffer** | `recv.RingStreamConfig(heaps=…, incomplete_keep_payload_ranges=True)` — **3º argumento do construtor** de `recv.Stream` (a property `ring_config` não tem setter) + `add_udp_reader(port, buffer_size=64 MiB)` |
 | **chunks** | batching próprio: `chunk_frames` (default 64) heaps decodificados por `read_chunk()` antes de ir ao downstream |
@@ -368,7 +368,8 @@ que também é o que o contrato INAF pede (o stream **não** leva descriptors).
 
 - **payload → espectro**: os bytes do item endereçado são guardados como estão
   e decodificados por `receiver/payload.py::PayloadLayout`; o `acquire` projeta
-  `nchannels` (e `n_pols`, H1 pendente) no espectro que o downstream espera.
+  `nchannels` de **cada produto selecionado** (`--payload-products`, default:
+  os quatro) e o quadro `URPU` leva todos, um por linha.
   *(ordem de bytes, canais por heap e ordem contra o BRAM a validar — P8)*
 - Por heap: `acc_n` = `heap.cnt`; `timestamp` = `sync_time (0x9027) + ticks
   (0x9600) / escala (0x9009)`.
@@ -403,8 +404,9 @@ FakeSkarabController ──next_spectrum()──> FakeFrameSource ──URPU byt
 ```
 
 - `SpeadStreamServer` implementa o **mesmo port `StreamServer`** e recebe os
-  bytes `URPU`; `frame.unpack_frame` (já existe) dá o `(acc_n, ts, spectrum)`,
-  que é convertido em: payload de **8192 B** (item `0x1800`) + immediates
+  bytes `URPU`; `frame.unpack_frame` (já existe) dá o `(acc_n, ts, spectra)`
+  (2-D: `nprodutos × ncanais`, a partir de 2026-09-21), que é convertido em:
+  payload de **8192 B** (item `0x1800`) + immediates
   (`0x9011` centre freq, `0x9015` int time, `0x9009` escala, `0x9046` clock,
   `0x9027` sync, `0x9600` timestamp); `Heap(Flavour(4, 64, 48, 0))`.
 - Como `0x8001..0x8004` são automáticos, **o sender não precisa se preocupar**
@@ -566,8 +568,10 @@ Mapeamento:
   `canais × 4 produtos`. `PayloadLayout` guarda só o `word_dtype` (a ordem de
   bytes ainda depende do `.pcap`); `words()` dá a visão crua do barramento,
   `channels()` devolve os quatro produtos (cruzados relidos como `>i4`),
-  `n_channels()` conta os canais e `spectrum()` projeta um produto (ou a ordem
-  crua) no espectro `URPU`.
+  `n_channels()` conta os canais, `spectra()` projeta **todos** os produtos
+  selecionados (uma linha por produto, na ordem pedida) e `spectrum()` projeta
+  um só (ou a ordem crua) — de 2026-09-21 o quadro `URPU` leva todos os produtos
+  da sessão (`--payload-products`, default: os quatro).
 - **Pendência (P8)**: restam 3 pontos — ordem de bytes, canais por heap
   (`8192 B` = 512 canais **vs** `nchannels = 1024` do plano) e se o payload
   precisa do interleave + `fftshift` do caminho BRAM. O **emissor fake ainda

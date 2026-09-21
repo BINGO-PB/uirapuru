@@ -333,3 +333,115 @@ def test_sink_compression_preserved_after_flush(tmp_path: Path, metadata_file: P
     document = sdhdf_factory.read_sdhdf(output, lazy=False)
     node = document.find("beam_0/band_0/astronomy_data/data")
     assert node.compression == "gzip"
+
+
+class _RecordingLog:
+    """Minimal logger: keeps what was warned, so a test can assert it."""
+
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
+    def info(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    def error(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    def warning(self, message: str, *args: object) -> None:
+        self.warnings.append(message % args if args else message)
+
+
+def test_sink_writes_every_product_on_the_product_axis(tmp_path: Path, metadata_file: Path) -> None:
+    """One frame is one integration: all four products land in ``data``.
+
+    Dimension 1 is the schema's ``PRODUCT_TYPE`` axis and the dataset's own
+    ``PRODUCT_TYPE`` attribute names it -- the field that carries the fact
+    ``band_parameters.POLARISATION_TYPE`` (``|S4``) cannot spell.
+    """
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=8)
+    frames = np.arange(2 * 4 * 8, dtype="<f4").reshape(2, 4, 8)
+    for index in range(2):
+        sink.add_frame(index, 1.0 + index, frames[index])
+
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    node = document.find("beam_0/band_0/astronomy_data/data")
+    assert node.shape == (2, 4, 8, 1)
+    np.testing.assert_allclose(np.asarray(node.data)[:, :, :, 0], frames)
+    assert node.attributes["PRODUCT_TYPE"].value == "xx,yy,re_xy,im_xy"
+    # the diagnostic flat view is *one* row, and it says so
+    assert node.attributes["NUMBER_OF_BINS"].value == "1"
+
+
+def test_sink_names_the_axis_with_the_session_selection(
+    tmp_path: Path, metadata_file: Path
+) -> None:
+    """The names follow what the session asked for, and so does their order."""
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=8, products=("re_xy", "xx"))
+    frames = np.arange(2 * 8, dtype="<f4").reshape(2, 8)
+    sink.add_frame(0, 1.0, frames)
+
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    node = document.find("beam_0/band_0/astronomy_data/data")
+    assert node.shape == (1, 2, 8, 1)
+    np.testing.assert_allclose(np.asarray(node.data)[0, :, :, 0], frames)
+    assert node.attributes["PRODUCT_TYPE"].value == "re_xy,xx"
+
+
+def test_sink_leaves_the_product_axis_unnamed_when_the_stream_disagrees(
+    tmp_path: Path, metadata_file: Path
+) -> None:
+    """A count the session did not declare is reported, not mislabelled."""
+    log = _RecordingLog()
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=8, log=log)
+    sink.add_frame(0, 1.0, np.ones(8, dtype="<f4"))  # one row, four declared
+
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    node = document.find("beam_0/band_0/astronomy_data/data")
+    assert node.shape == (1, 1, 8, 1)
+    assert node.attributes["PRODUCT_TYPE"].value is None
+    assert any("the stream carries 1 product(s)" in message for message in log.warnings)
+
+
+def test_sink_reports_a_plan_declaring_another_product_count(
+    tmp_path: Path, metadata_file: Path
+) -> None:
+    """``NUMBER_OF_POLARISATIONS`` sizes dimension 1: it has to agree."""
+    log = _RecordingLog()
+    metadata = json.loads(metadata_file.read_text())
+    metadata["band"]["NUMBER_OF_POLARISATIONS"] = 1
+    declared = tmp_path / "one_product.json"
+    declared.write_text(json.dumps(metadata))
+
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, declared, nchannels=8, log=log)
+    sink.add_frame(0, 1.0, np.ones((4, 8), dtype="<f4"))
+
+    assert sink.close().valid is True
+    assert any("declares 1 product(s)" in message for message in log.warnings)
+
+
+def test_sink_keeps_the_product_axis_of_the_first_frame(
+    tmp_path: Path, metadata_file: Path
+) -> None:
+    """Frames that contradict each other are reported once, not written twice."""
+    log = _RecordingLog()
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=8, log=log)
+    sink.add_frame(0, 1.0, np.ones((2, 8), dtype="<f4"))
+    sink.add_frame(1, 2.0, np.ones((3, 8), dtype="<f4"))
+
+    assert sink.close().valid is True
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    node = document.find("beam_0/band_0/astronomy_data/data")
+    assert node.shape == (2, 2, 8, 1)
+    assert any("frames disagree on the product count" in message for message in log.warnings)

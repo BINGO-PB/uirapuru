@@ -12,11 +12,14 @@ from typing import Protocol
 
 import numpy as np
 
+#: ``(acc_n, timestamp, spectra)``. ``spectra`` is 2-D (``nproducts x
+#: nchannels``): the payload item ``0x1800`` carries four products per channel
+#: and one frame is one integration of all of them.
 Frame = tuple[int, float, np.ndarray]
 
 
 class StreamReceiverPort(Protocol):
-    """Receives UDP frames and decodes them into ``(acc_n, ts, spectrum)``."""
+    """Receives UDP frames and decodes them into ``(acc_n, ts, spectra)``."""
 
     def open(self, host: str, port: int, buffer_size: int) -> None:
         """Bind the receiver socket."""
