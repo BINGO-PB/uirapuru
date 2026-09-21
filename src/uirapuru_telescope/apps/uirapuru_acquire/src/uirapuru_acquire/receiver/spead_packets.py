@@ -66,6 +66,15 @@ ID_PAYLOAD_LENGTH = 0x8004
 #: back-to-back packets, so anything above a handful only hides packet loss.
 MAX_OPEN_HEAPS = 8
 
+#: Highest byte a heap may reach, and therefore the largest buffer we will ever
+#: size from a datagram. It is the sender's own declaration: the firmware puts
+#: ``524288`` in the ``0x8002`` immediate of every heap, while filling only the
+#: 16384 B of one frame. The immediates are 48-bit, so a single bit-flipped
+#: ``0x8003`` decodes as an enormous offset -- sizing a buffer by it is what
+#: killed the receiver with ``MemoryError`` 53 frames into a take (2026-09-21).
+#: A packet asking for more than this is not data to make room for.
+MAX_HEAP_BYTES = 512 * 1024
+
 
 class MalformedPacketError(ValueError):
     """A datagram that is not a packet of this stream."""
@@ -77,7 +86,9 @@ class SpeadPacket:
 
     #: ``0x8001`` -- identifies the heap this packet belongs to.
     heap_cnt: int
-    #: ``0x8003`` -- where this packet's payload starts inside the heap.
+    #: ``0x8003`` -- where this packet's payload starts inside the heap. Kept
+    #: below :data:`MAX_HEAP_BYTES` by :func:`parse_packet`, which is what keeps
+    #: the heap buffer bounded.
     payload_offset: int
     #: The bytes this packet carries.
     payload: bytes
@@ -131,9 +142,18 @@ def parse_packet(data: bytes) -> SpeadPacket:
             raise MalformedPacketError(f"missing the 0x{required:04x} immediate")
 
     payload_length = immediates[ID_PAYLOAD_LENGTH]
+    payload_offset = immediates[ID_PAYLOAD_OFFSET]
+    if payload_offset + payload_length > MAX_HEAP_BYTES:
+        # refused here, where raising is allowed: ``HeapAssembler.feed`` turns
+        # this into a counter, and the buffer it would size from these two
+        # numbers is exactly what must never be allocated unbounded
+        raise MalformedPacketError(
+            f"payload of {payload_length} B at offset {payload_offset} runs past "
+            f"the {MAX_HEAP_BYTES} B heap data area"
+        )
     return SpeadPacket(
         heap_cnt=immediates[ID_HEAP_CNT],
-        payload_offset=immediates[ID_PAYLOAD_OFFSET],
+        payload_offset=payload_offset,
         payload=data[len(data) - payload_length :],
         declared_heap_length=immediates.get(ID_HEAP_LENGTH, -1),
         immediates=immediates,
@@ -146,9 +166,10 @@ class HeapAssembler:
 
     The counters are the receiver's own statistics: ``packets`` counts every
     datagram offered, ``heaps`` every heap handed over, ``malformed`` the
-    datagrams that are not this stream, ``late_packets`` the packets of a heap
-    that was already handed over, and ``evicted`` the heaps dropped because too
-    many arrived at once (see :data:`MAX_OPEN_HEAPS`).
+    datagrams that are not this stream -- including one whose immediates would
+    size the heap past :data:`MAX_HEAP_BYTES` --, ``late_packets`` the packets
+    of a heap that was already handed over, and ``evicted`` the heaps dropped
+    because too many arrived at once (see :data:`MAX_OPEN_HEAPS`).
 
     A heap is closed as soon as either the sender's own ``0x8002`` length is
     reached (our emitter does that) or a packet of a newer heap arrives (the
@@ -172,7 +193,13 @@ class HeapAssembler:
 
     # -- feeding -------------------------------------------------------
     def feed(self, data: bytes) -> None:
-        """Add one datagram. A malformed one is counted, never raised."""
+        """Add one datagram. A malformed one is counted, never raised.
+
+        No buffer here is sized from a datagram's own numbers before
+        :func:`parse_packet` has bounded them (see :data:`MAX_HEAP_BYTES`): this
+        method allocates at most a heap data area, and never propagates an
+        exception from one malformed datagram.
+        """
         self.packets += 1
         try:
             packet = parse_packet(data)

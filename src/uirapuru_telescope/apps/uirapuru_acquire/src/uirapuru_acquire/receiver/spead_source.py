@@ -115,6 +115,10 @@ class SpeadStats:
     dropped: int
     #: Bytes of validated payload decoded out of the addressed item ``0x1800``.
     payload_bytes: int = 0
+    #: Datagrams that were not this stream, or whose immediates would have sized
+    #: the heap past the wire's own data area (``spead_packets.MAX_HEAP_BYTES``).
+    #: Non-zero means the stream glitched; it is not by itself a receiver fault.
+    malformed: int = 0
 
 
 class SpeadFrameSource:
@@ -298,4 +302,5 @@ class SpeadFrameSource:
             chunks=self._chunks,
             dropped=self._dropped,
             payload_bytes=self._payload_bytes,
+            malformed=opened.malformed,
         )

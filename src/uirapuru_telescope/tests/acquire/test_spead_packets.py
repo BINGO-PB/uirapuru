@@ -23,6 +23,8 @@ import pytest
 
 from uirapuru_acquire.receiver.spead_packets import (
     ID_PAYLOAD_LENGTH,
+    ID_PAYLOAD_OFFSET,
+    MAX_HEAP_BYTES,
     HeapAssembler,
     MalformedPacketError,
     parse_packet,
@@ -142,3 +144,50 @@ def test_a_packet_of_a_heap_already_handed_over_is_counted_late() -> None:
 
     assert assembler.late_packets == 1
     assert assembler.heaps == 1
+
+
+def _with_immediate(datagram: bytes, item_id: int, value: int) -> bytes:
+    """A copy of ``datagram`` with one 48-bit immediate overwritten."""
+    patched = bytearray(datagram)
+    offset = 8  # the header, then the item pointers back to back
+    while offset + 8 <= len(patched):
+        if struct.unpack_from(">H", patched, offset)[0] == item_id:
+            patched[offset + 2 : offset + 8] = value.to_bytes(6, "big")
+            return bytes(patched)
+        offset += 8
+    raise AssertionError(f"immediate 0x{item_id:04x} is not in the datagram")
+
+
+def test_the_heap_data_area_is_what_the_sender_declares() -> None:
+    """The bound on a heap buffer is the wire's own number, not a guess."""
+    assert MAX_HEAP_BYTES == _DECLARED_HEAP_BYTES
+
+
+def test_a_bit_flipped_payload_offset_is_dropped_not_allocated() -> None:
+    """One corrupted immediate must not become a multi-gigabyte buffer.
+
+    Measured on a take (2026-09-21): a datagram whose ``0x8003`` decoded as a
+    huge offset asked ``feed`` for that many bytes and the receiver died of
+    ``MemoryError`` 53 frames in; the session restarted and rewrote its own
+    product each time. Such a packet is not this stream: count it and carry on.
+    """
+    corrupt = _with_immediate(_datagrams()[0], ID_PAYLOAD_OFFSET, (1 << 48) - 1)
+
+    with pytest.raises(MalformedPacketError):
+        parse_packet(corrupt)
+
+    assembler = HeapAssembler()
+    assembler.feed(corrupt)
+
+    assert assembler.malformed == 1
+    assert assembler.heaps == 0
+    assert assembler.take() == []
+
+
+def test_a_payload_ending_exactly_at_the_area_is_accepted() -> None:
+    """The bound is the last valid byte, not the first invalid one."""
+    offset = MAX_HEAP_BYTES - 8192  # a full packet's payload, ending on the bound
+
+    packet = parse_packet(_with_immediate(_datagrams()[0], ID_PAYLOAD_OFFSET, offset))
+
+    assert packet.payload_offset == offset
