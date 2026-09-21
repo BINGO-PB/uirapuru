@@ -2,8 +2,10 @@
 
 # TODO — UIRAPURU / SKARAB
 
-Atualizado em **2026-09-20**, depois da sessão de aquisição validada (ver
-[`docs/howtos/acquisition-session.md`](docs/howtos/acquisition-session.md)).
+Atualizado em **2026-09-21**, depois da sessão que passou a gravar os quatro
+produtos do payload no eixo de produto do SDHDF (commit `9604a2a`; ver
+[`docs/adr/0012-sdhdf-metadata-contract.md`](docs/adr/0012-sdhdf-metadata-contract.md)
+e [`docs/howtos/acquisition-session.md`](docs/howtos/acquisition-session.md)).
 
 Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito conhecido
 
@@ -31,6 +33,17 @@ Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito con
       script do INPE), `acc_cnt` avançando, **SPEAD v4** chegando em `10.10.20.1`
       (72,4 kB/pacote; 19,7 MB/s na sessão automatizada e 60,7 MB/s na receita do INPE,
       com picos de ~36,8 dB em 970–1107 MHz nas BRAMs)
+- [x] **Todos os produtos do payload no SDHDF (2026-09-21)**: o item `0x1800` carrega
+      quatro produtos por canal (`xx`, `yy`, `re_xy`, `im_xy`) e o gravador escrevia um
+      só — os produtos cruzados, onde mora a fase, ficavam pelo caminho. O quadro
+      `URPU` passou a levar `nprod × ncanais` (cabeçalho `!4sQdII` com a contagem), a
+      `data` recebe os quatro na **dimensão 1** (o eixo que o schema chama
+      `PRODUCT_TYPE`, dimensionado por `NUMBER_OF_POLARISATIONS`, que o plano passou a
+      declarar `4`) e quem os nomeia é o atributo `PRODUCT_TYPE` do próprio dataset. A
+      seleção é da sessão (`[acquisition] payload_products`, que vira
+      `--payload-products` nos dois lados; `flat` continua como diagnóstico). Ficou de
+      fora, de propósito: `flags`/`weights` (template do engine) e o campo
+      `POLARISATION_TYPE` — ver o backlog
 
 ### Notas de escopo (origem deste projeto)
 
@@ -70,9 +83,10 @@ registers:
 - [~] Projeto será colocado em máquina ligada diretamente à SKARAB: **feito na bingo-02**
       (`eth40Gb2` = `10.10.20.1`, casperfpga py2 do time, monitor e aquisição rodando);
       falta padronizar o `/share` (não é montado lá — hoje o runner sincroniza por `scp`)
-- [~] Operações de controle da SKARAB expostas na CLI do uirapuru-telescope: os verbos já
-      existem e são testáveis (`--acquire`, `--stop`, `--stats`, `make session`); falta o
-      *wrap* do lado do telescope
+- [x] Operações de controle da SKARAB expostas na CLI do uirapuru-telescope: os verbos estão
+      em `uirapuru_control` (`skarab acquire|stop|stats|session`, commits `8cd9e72`/`2860630`),
+      o plano carrega `[skarab]`/`[launcher]` e o device profile da máquina de aquisição traz a
+      verdade de hardware; o que resta é o *wrap* de domínio, no item da migração
 - [~] Acesso à SKARAB por 1GbE, 40GbE ou serial `ttyUSB(2+3*n)`: medido e documentado em
       `docs/howtos/acquisition-session.md` (§1 e §5); falta a seção da console serial
 
@@ -89,6 +103,21 @@ registers:
       **O plano já respeita isso**: `[acquisition] upload_fpg = false` chega ao script como
       `--no-upload` (o caminho do `session` ignorava o campo e tentava reprogramar —
       corrigido com testes em 2026-09-21)
+- [ ] 🐞 **A aquisição não carrega o `.fpg`**: o processo que deveria programar a placa
+      morre em `ModuleNotFoundError: No module named 'casperfpga'` (o `casperfpga` é do
+      py2.7 de campo; o caminho do telescope roda em py3 — ADR-0012, “o passo de aquisição
+      não configura a placa”), e o `progska` do item acima fecha o mesmo caminho. Hoje a
+      sessão só grava porque a placa **já estava** configurada e transmitindo: tolerável
+      supervisionado, risco no não assistido. Decidir o caminho (spawnar o controlador com
+      o interpretador py2.7 do perfil, ou assumir `upload_fpg = false` como contrato) e
+      cobrir com teste
+- [ ] Levar ao BINGO_SDHDF as pendências do contrato de metadados (ADR-0012 §6): alargar
+      `OBSERVATION_TYPE`/`RECEIVER`/`DATE`/`LABEL`, um campo que aceite
+      `POLARISATION_TYPE` como **lista** (o `|S4` não cabe `xx,yy,re_xy,im_xy`), uma
+      declaração da **origem** de cada canal (o canal gravado é composto por híbrido,
+      `(H+V)/√2`), o `coerce_value(None)` → `b"None"`, e `flags`/`weights` dimensionados
+      pelo que a banda realmente tem (hoje ficam no template `(1, 2, 1500, 1)` contra uma
+      `data` de `(n, 4, 1024, 1)`)
 - [x] Buffer do socket do receptor SPEAD: **corrigido em 2026-09-21**. O receptor pedia
       `SO_RCVBUF` de 64 MiB mas o `net.core.rmem_max` default da bingo-02 (212992 B)
       deixava o socket com **416 KiB** — menor que o payload de um heap (512 KB), então
@@ -139,16 +168,25 @@ registers:
 
 ## Integração com o uirapuru-telescope (migração)
 
-- [ ] Integrar o projeto original com o uirapuru-telescope que está sendo migrado
+- [x] Integrar o projeto original com o uirapuru-telescope que está sendo migrado
       (costura pronta: contrato JSON do `uirapuru_decimation8_1k.py`, `data/sessao_*.json`
       e `make session`)
-- [ ] Modelos e operações da SKARAB como **um backend** do uirapuru-telescope, entre
+      → feito por essa costura: o plano vira o payload do script de campo, `[skarab]`/`[launcher]`
+      levam profile e artefatos ao catálogo (commit `75748c2`) e a sessão real de 2026-09-21
+      correu por esse caminho (ver o MVP, parte 2)
+- [~] Modelos e operações da SKARAB como **um backend** do uirapuru-telescope, entre
       outras possibilidades: modelo em `domain`, código específico da SKARAB em
       `infrastructure`, interação via *ports & adapters*
-- [ ] Expor as operações de controle (acquire/stop/stats/session) na CLI do
+      → metade feita: `uirapuru_acquire/skarab/` já é o adaptador (py2.7, atrás do contrato JSON
+      e do `--simulate`); falta o lado do telescope — hoje o plano nomeia o profile e o script,
+      sem modelo da placa no `domain`
+- [x] Expor as operações de controle (acquire/stop/stats/session) na CLI do
       uirapuru-telescope
+      → `uirapuru_control skarab acquire|stop|stats|session` (`8cd9e72`/`2860630`), com testes do
+      plano e do launcher; mesmo item que o `[x]` do “Em andamento”
 - [ ] Revisar os contratos do projeto SDHDF à luz do YAML de registradores gerado
       (`pipelines/yaml/uirapuru_decimation8_1k_fix.yaml`)
+      → o que já saiu dessa revisão: ADR-0012 (§5-§6) e o item do backlog para o BINGO_SDHDF
 
 ## Console serial da SKARAB (CLI do Microblaze)
 
@@ -224,8 +262,10 @@ help
       --dry-run` com `problem: null`) e a **sessão real correu ponta a ponta** em 2026-09-21
       (run `first_run_hw` no catálogo, pass, SDHDF e produto com hash) — com 0 quadros, pelo
       buffer do socket (corrigido, ver o backlog). Falta: repetir a sessão com o buffer
-      ajustado, confirmar quadros > 0 e trazer os outputs reais para os docs
-- [x] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
+      ajustado (`skarab session --no-simulate`, com o bitstream
+      `observations/first_run/first_run_dec8_1k.fpg`), confirmar quadros > 0 e trazer os outputs
+      reais para os docs
+- [x] Construção de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
       → `src/uirapuru_telescope/notebooks/00_observation.ipynb`: o plano e o device profile, o
       pré-voo (`stats`, `acquire --dry-run`) e as propriedades da SKARAB, a execução
       (`skarab session`), a validação/estrutura/metadados do SDHDF, waterfall + espectro médio
@@ -243,10 +283,14 @@ help
 - [ ] Sessão fechada: recusar a sobrescrita do **arquivo** na própria cadeia, não só a linha nova no
       banco — o caminho do SDHDF é determinístico, então a segunda execução sobrescreve o arquivo cujo
       hash o catálogo travou (e `verify` passa a acusar `mismatch`). Prever uma saída deliberada
-      (`--force`/`--append`) para quem sabe o que está fazendo
+      (`--force`/`--append`) para quem sabe o que está fazendo — é a outra face do item da observação
+      aberta (abaixo): um recusa a sobrescrita, o outro abre o caminho de acrescentar
 - [ ] Observação explicitamente **aberta**: manter o run aberto entre execuções e acrescentar passes ao
       mesmo SDHDF (uma calibração hot/cold não é obtida ao mesmo tempo que o céu). O modelo do catálogo
-      já prevê `run_pass` como série e o *append* forçado (ADR-0011 §14); falta o caminho de uso
+      já prevê `run_pass` como série e o *append* forçado (ADR-0011 §14); falta o caminho de uso —
+      inclui um **manifesto de observação composto por partes** que param e podem ser continuadas com
+      `--resume` (arquivo e registro gravados **sem** fechar o run), que é o caso de uma observação de
+      céu seguida de uma calibração hot/cold com operações manuais no meio
 - [ ] Docs: esclarecer **quem spawna o cliente SPEAD** e o vocabulário das camadas — `uirapuru_acquire`
       é um pacote com `skarab/` (py2.7, fala com a placa) e `receiver/` (py3, cliente SPEAD, spawnado
       pelo orquestrador via launcher); `docs/api/index.md` descreve as duas numa linha só
@@ -263,8 +307,3 @@ help
       para lá. O venv py2.7 **só funciona pelo caminho em que foi criado** — invocar sempre
       por `/share/uirapuru/venvs/casperfpga27/bin/python`, nunca pelo caminho da bingo-01
       (`/share/share-bingo02/...`), senão dá `ImportError: No module named logging`
-- [~] A observação **real** completa (`skarab session --no-simulate`) + `acquire --dry-run`,
-      e os outputs reais nos docs (o bitstream é `observations/first_run/first_run_dec8_1k.fpg`)
-      → pré-voo e sessão executados em 2026-09-21 (run `first_run_hw` registrado, SDHDF +
-      produto com hash), **sem quadros** pelo buffer do socket (corrigido); falta repetir a
-      sessão com o buffer ajustado e trazer os outputs reais
