@@ -17,10 +17,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from sqlalchemy import text
 
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
 from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.application.paths import repository_root
 from uirapuru_catalog.application.verify import verify_products
 from uirapuru_catalog.domain.enums import HashStatus, ProductKind
 from uirapuru_catalog.domain.models import (
@@ -307,3 +309,76 @@ def test_verify_reports_a_missing_artefact(
     missing = [check for check in report.checks if check.status is HashStatus.MISSING]
     assert [check.kind for check in missing] == ["firmware"]
     assert not report.ok
+
+
+def test_verify_resolves_an_artefact_recorded_relative_to_the_repository(
+    catalog: SqlCatalog,
+    facility_id: int,
+    open_run: Callable[..., int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relative path is read from the tree, never from the working directory.
+
+    This is the ``missing`` the acquisition machine reported for a design that
+    was registered on the workstation: the same commit lives at another absolute
+    path there, so a bitstream recorded as an absolute path of one machine
+    exists only on that machine. Recorded relative to the tree, the row means
+    the same thing in both.
+    """
+    relative = "src/uirapuru_catalog/pyproject.toml"
+    document = repository_root() / relative
+    register_doc = tmp_path / "design.yaml"
+    register_doc.write_text("# registers\n", encoding="utf-8")
+    script = tmp_path / "design.py"
+    script.write_text("#!/usr/bin/env python2.7\n", encoding="utf-8")
+
+    firmware = catalog.register_firmware(
+        FirmwareImageDraft(name="design", path=relative, sha256=sha256_file(document))
+    )
+    catalog.register_register_map(
+        RegisterMapDraft(
+            firmware_sha256=firmware.sha256,
+            path=str(register_doc),
+            sha256=sha256_file(register_doc),
+        )
+    )
+    software = catalog.register_control_software(
+        ControlSoftwareDraft(name="design", path=str(script), sha256=sha256_file(script))
+    )
+    mode = catalog.define_backend_mode(
+        BackendModeDraft(
+            facility_id=facility_id,
+            name="design",
+            firmware_sha256=firmware.sha256,
+            register_map_sha256="",
+            control_software_sha256=software.sha256,
+            profiles=(),
+        )
+    )
+    open_run(mode_id=mode.id)
+    sdhdf = tmp_path / "first_light.hdf"
+    sdhdf.write_bytes(b"content")
+    catalog.close_run(
+        name="first_light",
+        utc_end=CLOSE,
+        products=[
+            ProductDraft(
+                kind=ProductKind.SDHDF,
+                name=sdhdf.name,
+                path=str(sdhdf),
+                sha256=sha256_file(sdhdf),
+                size_bytes=sdhdf.stat().st_size,
+            )
+        ],
+    )
+
+    # a working directory that is not the repository: only the root finds it
+    monkeypatch.chdir(tmp_path)
+
+    report = verify_products(catalog)
+
+    firmware_checks = [check for check in report.checks if check.kind == "firmware"]
+    assert firmware_checks, "the mode's artefacts were not checked"
+    assert firmware_checks[0].status is HashStatus.OK
+    assert report.ok

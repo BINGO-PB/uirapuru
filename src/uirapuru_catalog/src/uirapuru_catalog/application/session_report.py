@@ -37,6 +37,7 @@ from uirapuru_catalog.application.json_read import (
     as_mapping,
     as_text,
 )
+from uirapuru_catalog.application.paths import store_path
 from uirapuru_catalog.domain.models import SessionReportDraft
 
 #: ``"56.7 MB/s"`` -> ``56.7`` (the amount travels with its unit in the report).
@@ -85,7 +86,7 @@ def load_session_report(path: str | Path) -> SessionReportDoc:
     stream = as_mapping(acquisition.get("stream"))
     destinations = as_mapping(acquisition.get("spead_destinations"))
     draft = SessionReportDraft(
-        path=str(source.resolve()),
+        path=store_path(source),
         sha256=sha256_file(source),
         status=as_text(document, "status"),
         exit_code=as_integer(acquisition, "exit_code"),

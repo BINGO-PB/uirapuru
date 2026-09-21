@@ -33,6 +33,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.application.paths import resolve_path
 from uirapuru_catalog.domain.enums import HashStatus, ProductKind
 from uirapuru_catalog.domain.models import HashCheck, ProductInfo, RunInfo, VerifyReport
 from uirapuru_catalog.ports.catalog import CatalogPort
@@ -69,7 +70,7 @@ def _check_product(
     rehash: bool,
 ) -> tuple[HashCheck, bool]:
     """Check one product; return the check and whether a hash was filled in."""
-    path = Path(product.path)
+    path = resolve_path(product.path)
     if not path.is_file():
         return _check(product, actual_sha256=None, status=HashStatus.MISSING), False
 
@@ -124,7 +125,7 @@ def _check_file(
     hasher: Callable[[Path], str],
 ) -> HashCheck:
     """Check one recorded hash against a file, without a product row."""
-    file = Path(path)
+    file = resolve_path(path)
     if not path or not file.is_file():
         return HashCheck(
             product_id=None,

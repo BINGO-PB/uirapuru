@@ -27,6 +27,7 @@ from pathlib import Path
 import yaml
 
 from uirapuru_catalog.application.hashing import sha256_file
+from uirapuru_catalog.application.paths import resolve_path, store_path
 from uirapuru_catalog.domain.models import (
     ConfigProfileDraft,
     ControlSoftwareDraft,
@@ -129,8 +130,8 @@ def load_firmware_doc(path: str | Path, *, verify_bitstream: bool = True) -> Fir
 
     bitstream = _text(described, "path") or ""
     checked = False
-    if verify_bitstream and bitstream and Path(bitstream).is_file():
-        actual = sha256_file(bitstream)
+    if verify_bitstream and bitstream and resolve_path(bitstream).is_file():
+        actual = sha256_file(resolve_path(bitstream))
         if actual != digest:
             message = (
                 f"{source}: the bitstream changed since the documentation was generated "
@@ -162,7 +163,7 @@ def load_firmware_doc(path: str | Path, *, verify_bitstream: bool = True) -> Fir
     )
     register_map_draft = RegisterMapDraft(
         firmware_sha256=digest,
-        path=str(source.resolve()),
+        path=store_path(source),
         sha256=sha256_file(source),
         generator=_text(firmware, "generator"),
         generated_at=generated_at,
@@ -191,7 +192,7 @@ def load_config_profile(path: str | Path) -> ConfigProfileDraft:
             break
     return ConfigProfileDraft(
         name=name,
-        path=str(source.resolve()),
+        path=store_path(source),
         sha256=sha256_file(source),
         values=values,
     )
@@ -212,7 +213,7 @@ def describe_control_software(
     options = sorted(set(_ARGV_OPTION.findall(text)))
     return ControlSoftwareDraft(
         name=source.stem,
-        path=str(source.resolve()),
+        path=store_path(source),
         sha256=sha256_file(source),
         version=version,
         python_version=None if shebang is None else shebang.group(1),
