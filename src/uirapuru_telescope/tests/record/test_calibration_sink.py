@@ -20,7 +20,7 @@ import pytest
 from bingo_sdhdf import factory as sdhdf_factory
 from uirapuru_catalog.adapters.sql.catalog import SqlCatalog
 from uirapuru_catalog.application.hashing import sha256_file
-from uirapuru_catalog.domain.enums import PassKind
+from uirapuru_catalog.domain.enums import PassKind, RunStatus
 
 from uirapuru_record.adapters.catalog_registry import CatalogRunRegistrar
 from uirapuru_record.adapters.sdhdf_writer import SdhdfRecordSink
@@ -154,3 +154,56 @@ def test_calibration_pass_registers_on_the_sky_session(
     # the file changed when the calibrator data was appended: the merged product
     # carries the hash of the file as it is now, which is what ``verify`` checks
     assert run.sdhdf_sha256 == sha256_file(output)
+
+
+def test_leave_open_records_the_file_and_keeps_the_run_running(
+    tmp_path: Path, catalog_url: str, registrar: CatalogRunRegistrar
+) -> None:
+    """A part of an observation stops without the run claiming an outcome.
+
+    The sky part is recorded -- file, hash, pass -- and the run stays ``running``,
+    because the calibration taken after manual work on the receiver is still to
+    come. The run points at the file as it is now, which is what ``verify``
+    checks, and the next part appends to it without forcing anything.
+    """
+    sky = _metadata_file(tmp_path, name="sky.json", utc_start="2026-09-20T10:00:00")
+    hot = _metadata_file(tmp_path, name="hot.json", utc_start="2026-09-20T11:00:00")
+    output = tmp_path / "session.hdf"
+
+    _record(
+        SdhdfRecordSink(
+            output,
+            sky,
+            nchannels=_NCHANNELS,
+            calibration_mode="sky",
+            registrar=registrar,
+            leave_open=True,
+        )
+    )
+
+    catalog = SqlCatalog(catalog_url)
+    run = catalog.get_run(name="session")
+
+    assert run.status is RunStatus.RUNNING
+    assert run.utc_end is None
+    assert run.sdhdf_sha256 == sha256_file(output)
+    assert [item.kind for item in catalog.list_passes(run_name="session")] == [PassKind.SKY]
+
+    # the last part of the same observation appends its pass and closes the run
+    _record(
+        SdhdfRecordSink(
+            output,
+            hot,
+            nchannels=_NCHANNELS,
+            calibration_mode="hot",
+            registrar=registrar,
+        )
+    )
+
+    closed = catalog.get_run(name="session")
+    assert closed.status is RunStatus.COMPLETED
+    assert closed.utc_end is not None
+    assert [(item.ordinal, item.kind) for item in catalog.list_passes(run_name="session")] == [
+        (1, PassKind.SKY),
+        (2, PassKind.HOT),
+    ]

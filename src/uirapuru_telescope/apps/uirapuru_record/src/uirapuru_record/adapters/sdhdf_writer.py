@@ -224,6 +224,7 @@ class SdhdfRecordSink:
         bands: int = 1,
         products: Sequence[str] = PAYLOAD_PRODUCTS,
         existing: str = EXISTING_REFUSE,
+        leave_open: bool = False,
         registrar: RunRegistrarPort | None = None,
         observer: str | None = None,
         calibration_mode: str = "sky",
@@ -241,6 +242,7 @@ class SdhdfRecordSink:
         self._bands = bands
         self._products = tuple(products)
         self._existing = existing
+        self._leave_open = leave_open
         self._registrar = registrar
         self._observer = observer
         self._source = source
@@ -720,6 +722,7 @@ class SdhdfRecordSink:
             status=self._run_status(),
             calibration_mode=self._calibration_mode,
             force=force,
+            leave_open=self._leave_open,
         )
         return True, run.id
 

@@ -18,6 +18,11 @@ crash. A session whose file is already recorded exits ``4``
 (``EXIT_FILE_RECORDED``) unless the operator says what they mean with
 ``--append`` (add this pass to it) or ``--force`` (start over).
 
+A session that is one **part** of an observation passes ``--leave-open``: the
+products and the file hash are recorded and the run stays ``running``, so a
+later part — a calibration taken after manual work on the receiver — appends to
+the same file instead of the run claiming an outcome it does not have yet.
+
 Usage:
     python uirapuru_record.py --bind-port 9000 --output obs.hdf \
         --metadata observation_metadata.json --duration 10
@@ -81,6 +86,7 @@ DEFAULTS = {
         "bands": 1,
         "payload_products": "all",
         "existing": EXISTING_REFUSE,
+        "leave_open": False,
         "observer": None,
         "calibration_mode": "sky",
         "source": None,
@@ -184,6 +190,16 @@ def build_parser() -> argparse.ArgumentParser:
             "(the integrations already in it are kept)"
         ),
     )
+    parser.add_argument(
+        "--leave-open",
+        action="store_true",
+        help=(
+            "Do not close the run: this session is one part of an observation and "
+            "another part is still to come (a calibration taken after manual work "
+            "on the receiver). The products and the file hash are recorded and "
+            "the run stays running"
+        ),
+    )
     parser.add_argument("--observer", help="Observer name (default: OS user)")
     parser.add_argument(
         "--calibration-mode",
@@ -255,6 +271,10 @@ def main(argv: list[str] | None = None) -> int:
         cli_values["existing"] = EXISTING_APPEND
     elif args.force:
         cli_values["existing"] = EXISTING_OVERWRITE
+    if args.leave_open:
+        # a store_true flag cannot go in the loop below: it is never None, so it
+        # would override a `leave_open = true` coming from the configuration file
+        cli_values["leave_open"] = True
     for name in (
         "bind_host",
         "bind_port",
@@ -319,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         bands=int(cfg.get("bands") or 1),
         products=_parse_products(cfg.get("payload_products")),
         existing=str(cfg.get("existing") or EXISTING_REFUSE),
+        leave_open=bool(cfg.get("leave_open")),
         registrar=registrar,
         observer=observer,
         calibration_mode=str(cfg.get("calibration_mode") or "sky"),

@@ -85,6 +85,7 @@ class RunRegistrarPort(Protocol):
         status: RunStatus | None = None,
         calibration_mode: str | None = None,
         force: bool = False,
+        leave_open: bool = False,
     ) -> RunInfo:
         """Close the run and register its products (merged, never dropped).
 
@@ -92,5 +93,11 @@ class RunRegistrarPort(Protocol):
         session; ``ABORTED`` is what a session that landed no data gets, because
         the runbook's own success criterion is at least one integration — a run
         that claims ``completed`` with an empty file is a lie the catalog keeps.
+
+        ``leave_open`` registers the products and the file hash but leaves the
+        run **running**: this session was one part of an observation and another
+        part is still to come (a calibration after manual work on the receiver).
+        The open run is also what tells the next session that the file is
+        resumed rather than overwritten.
         """
         ...

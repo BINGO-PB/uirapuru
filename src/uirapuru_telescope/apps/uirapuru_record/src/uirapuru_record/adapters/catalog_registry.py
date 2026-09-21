@@ -349,11 +349,14 @@ class CatalogRunRegistrar:
         status: RunStatus | None = None,
         calibration_mode: str | None = None,
         force: bool = False,
+        leave_open: bool = False,
     ) -> RunInfo:
         """Close the run, registering (merging) the products of this recording.
 
         ``status=None`` closes a completed session; ``ABORTED`` records a
-        recording that landed no integration at all.
+        recording that landed no integration at all. ``leave_open`` registers
+        the products and the file hash and leaves the run running, for a session
+        that is one part of an observation.
         """
         run = self._catalog.close_run(
             name=name,
@@ -362,9 +365,11 @@ class CatalogRunRegistrar:
             status=status or RunStatus.COMPLETED,
             calibration_mode=calibration_mode,
             force=force,
+            leave_open=leave_open,
         )
         if self._log is not None:
-            msg = f"closed catalog run {name!r} as {run.status} with {len(products)} product(s)"
+            verb = "left the catalog run open" if leave_open else "closed catalog run"
+            msg = f"{verb} {name!r} as {run.status} with {len(products)} product(s)"
             self._log.info(msg)
         return run
 
