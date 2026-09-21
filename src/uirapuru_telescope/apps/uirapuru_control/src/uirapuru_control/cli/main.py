@@ -419,6 +419,7 @@ def skarab_acquire(
     plan_obj = load_observation_plan(_require_plan(plan))
     settings = plan_obj.settings()
     profile = plan_obj.acquisition.device_profile
+    upload = plan_obj.acquisition.upload_fpg
     if dry_run:
         from uirapuru_control.adapters.field_skarab_controller import FieldSkarabController
 
@@ -429,7 +430,8 @@ def skarab_acquire(
                 {
                     "profile": profile,
                     "payload": field.payload(profile),
-                    "command": field.command("acquire", profile),
+                    "command": field.command("acquire", profile, upload=upload),
+                    "upload_fpg": upload,
                     "problem": problem,
                 },
                 indent=2,
@@ -440,7 +442,7 @@ def skarab_acquire(
             raise typer.Exit(code=2)
         return
     controller = _skarab_controller(settings, simulate=simulate)
-    result = controller.acquire(SkarabConfig(profile=profile))
+    result = controller.acquire(SkarabConfig(profile=profile, upload=upload))
     _echo_skarab(result, as_json=as_json)
     if not result.ok:
         raise typer.Exit(code=result.exit_code or 1)

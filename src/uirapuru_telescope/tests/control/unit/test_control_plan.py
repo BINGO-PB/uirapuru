@@ -70,6 +70,9 @@ def test_build_requests_from_plan(workspace_root: Path) -> None:
     assert first.skarab.profile == "uirapuru_decimation8_1k"
     assert first.skarab.fpg == ""
     assert first.skarab.registers == {}
+    # `upload_fpg` is what decides whether the field script programs the FPGA,
+    # so it travels with the profile name
+    assert first.skarab.upload is True
     # context carried in metadata (the example plan has no [metadata] block)
     assert first.metadata["acquisition"]["device"] == "skarab_01"
     assert first.metadata["mezzanine"]["n_fft"] == 4096
@@ -125,3 +128,19 @@ def test_parse_skarab_defaults_are_empty_and_safe() -> None:
     skarab = parse_observation_plan({}).settings().skarab
     assert (skarab.script, skarab.python, skarab.payload) == ("", "", "")
     assert skarab.timeout_s == 300.0
+
+
+def test_the_request_carries_the_upload_decision() -> None:
+    """``[acquisition] upload_fpg = false`` reaches the board config."""
+    plan = parse_observation_plan(
+        {
+            "acquisition": {"upload_fpg": False},
+            "observations": [{"id": "01", "name": "no_upload"}],
+        }
+    )
+
+    request = build_observation_requests(plan)[0]
+
+    assert request.upload_fpg is False
+    assert request.skarab.upload is False
+    assert request.skarab.profile == plan.acquisition.device_profile

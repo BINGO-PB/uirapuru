@@ -112,6 +112,26 @@ def test_acquire_derives_the_payload_from_the_device_profile() -> None:
     assert result.ok
     assert runner.argv[-1] == "/opt/uirapuru/yaml/first_run_dec8_1k.config.yaml"
     assert runner.argv[2] == "--acquire"
+    assert "--no-upload" not in runner.argv
+
+
+def test_acquire_without_upload_never_reprograms_the_board() -> None:
+    """``upload=False`` becomes the script's ``--no-upload``."""
+    runner = _FakeRunner(stdout=_report(action="acquire"))
+    controller = FieldSkarabController(_FIELD, _LOCAL, runner=runner)
+
+    result = controller.acquire(SkarabConfig(profile="first_run_dec8_1k", upload=False))
+
+    assert result.ok
+    assert runner.argv[-1] == "--no-upload"
+
+
+def test_only_acquire_carries_the_upload_flag() -> None:
+    """``--stats``/``--stop`` never program the board, so they never say it."""
+    controller = FieldSkarabController(_FIELD, _LOCAL, runner=_FakeRunner())
+
+    assert "--no-upload" not in controller.command("stats", upload=False)
+    assert "--no-upload" not in controller.command("stop", upload=False)
 
 
 def test_ssh_host_wraps_the_command_in_the_remote_repo() -> None:

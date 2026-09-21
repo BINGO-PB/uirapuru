@@ -257,7 +257,7 @@ def build_observation_requests(plan: ObservationPlan) -> list[ObservationRequest
             # the catalog names the board after the ``backend`` inventory row,
             # which is what ``[acquisition] device`` identifies
             backend=acquisition.device,
-            skarab=SkarabConfig(profile=acquisition.device_profile),
+            skarab=SkarabConfig(profile=acquisition.device_profile, upload=acquisition.upload_fpg),
             metadata=metadata,
         )
         requests.append(request)

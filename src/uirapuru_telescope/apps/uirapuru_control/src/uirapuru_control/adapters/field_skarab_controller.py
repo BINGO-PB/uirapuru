@@ -151,7 +151,7 @@ class FieldSkarabController:
     # ------------------------------ the port --------------------------------
     def acquire(self, config: SkarabConfig) -> SkarabOperationResult:
         """Configure the board and enunciate the stream (the field ``--acquire``)."""
-        return self.operate("acquire", profile=config.profile)
+        return self.operate("acquire", profile=config.profile, upload=config.upload)
 
     def configure(self, config: SkarabConfig) -> bool:
         """Scheduler-facing shorthand: :meth:`acquire` as a boolean."""
@@ -166,12 +166,16 @@ class FieldSkarabController:
         return self.operate("stats")
 
     # --------------------------- the contract -------------------------------
-    def operate(self, action: FieldAction, *, profile: str = "") -> SkarabOperationResult:
+    def operate(
+        self, action: FieldAction, *, profile: str = "", upload: bool = True
+    ) -> SkarabOperationResult:
         """Run one field operation and return its parsed result.
 
         A failure comes back as a result, not as an exception: a board that does
         not answer is an outcome the operator has to see, exactly as the script
-        reports it.
+        reports it. ``upload`` is the plan's ``[acquisition] upload_fpg``: it
+        decides whether ``--acquire`` programs the FPGA or drives the design
+        already loaded.
         """
         problem = self.preflight(action, profile)
         if problem is not None:
@@ -184,7 +188,9 @@ class FieldSkarabController:
                 exit_code=_EXIT_INVALID_PAYLOAD,
                 error=problem,
             )
-        result = self._runner(self.command(action, profile), timeout_s=self._settings.timeout_s)
+        result = self._runner(
+            self.command(action, profile, upload=upload), timeout_s=self._settings.timeout_s
+        )
         report = extract_report(result.stdout)
         warnings = _warnings(report)
         if not report:
@@ -231,12 +237,15 @@ class FieldSkarabController:
             return ""
         return str(Path(self._launcher.profile_dir) / f"{profile}.config.yaml")
 
-    def command(self, action: FieldAction, profile: str = "") -> list[str]:
+    def command(self, action: FieldAction, profile: str = "", *, upload: bool = True) -> list[str]:
         """Build the argv: local when the board software runs here, else ssh."""
         argv = [self._settings.python, self._settings.script, _ACTION_FLAG[action]]
         payload = self.payload(profile)
         if payload:
             argv += ["--payload", payload]
+        if action == "acquire" and not upload:
+            # the design is already loaded: never reprogram the FPGA
+            argv.append("--no-upload")
         if self._launcher.kind != "ssh" or not self._launcher.host:
             return argv
         shell = " ".join(shlex.quote(part) for part in argv)

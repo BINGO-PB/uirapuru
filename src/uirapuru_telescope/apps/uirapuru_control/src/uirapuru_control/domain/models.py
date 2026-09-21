@@ -44,6 +44,9 @@ class SkarabConfig(_FrozenModel):
     profile: str = ""
     fpg: str = ""
     registers: dict[str, int] = Field(default_factory=dict)
+    #: ``False`` drives the design already loaded on the board, which the field
+    #: script spells ``--no-upload`` (``fpg.upload`` in the device profile)
+    upload: bool = True
 
 
 class ObservationRequest(_FrozenModel):

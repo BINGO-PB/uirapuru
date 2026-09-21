@@ -15,7 +15,11 @@ version = "1.0"
 
 # --- session (one SDHDF file for all observations) ---------------------------
 [session]
-name = "first_run"
+# One run name is one execution: the catalog refuses to add data to a closed
+# run, and the SDHDF path is deterministic (`<output_dir>/<name>.hdf`). The
+# rehearsal of this plan ran as `first_run`; the hardware runs carry their own
+# name so neither overwrites the other's file.
+name = "first_run_hw_3"
 # relative to the repository root: the products of this observation stay with
 # the observation, not in a shared directory
 output_dir = "observations/first_run/products"
@@ -31,7 +35,7 @@ stream_transport = "udp"              # receiver -> recorder
 spead_host = "10.10.20.1"
 # dest_port: the port the receiver binds, written into the design's registers
 spead_port = 8512
-upload_fpg = true                     # false drives the design already loaded
+upload_fpg = false                    # the board already runs this design (see README)
 
 # --- control plane runtime ---------------------------------------------------
 [control]
@@ -64,10 +68,10 @@ profile_dir = "observations/first_run"
 # kind = "ssh"
 # host = "192.168.10.1"              # bingo-02, the only host on the 40GbE
 # user = "lbarosi"
-# remote_repo = "~/uirapuru"          # the workspace synced to that machine
-# profile_dir = "~/uirapuru/yaml"     # where <device_profile>.config.yaml lives
-# acquire_python = "/home/valmir/workspace/venv_skarab_control_py27_peralex/bin/python"
-# record_python = "/home/valmir/workspace/uirapuru/.venv/bin/python"
+# remote_repo = "/share/uirapuru"     # the workspace on that machine
+# profile_dir = "/share/uirapuru/observations/first_run"  # where <device_profile>.config.yaml lives
+# acquire_python = "/share/uirapuru/venvs/casperfpga27/bin/python"
+# record_python = "/share/uirapuru/src/uirapuru_telescope/.venv/bin/python"
 # connect_timeout_s = 10.0
 
 # --- how the control plane reaches the SKARAB field contract -----------------
@@ -76,7 +80,10 @@ profile_dir = "observations/first_run"
 # [launcher] kind = "ssh" these paths are the ones on the acquisition machine.
 [skarab]
 script = "pipelines/python/uirapuru_decimation8_1k.py"
-python = "/home/valmir/workspace/venv_skarab_control_py27_peralex/bin/python"
+# the field venv of the acquisition machine, built in-repo by
+# `make repositories && make skarab_py27_venv && make progska_portable`;
+# the interpreter needs the Peralex fork of casperfpga *and* PyYAML
+python = "/share/uirapuru/venvs/casperfpga27/bin/python"
 payload = "observations/first_run/first_run_dec8_1k.config.yaml"
 timeout_s = 300.0
 
