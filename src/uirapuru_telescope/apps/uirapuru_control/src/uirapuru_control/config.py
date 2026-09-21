@@ -86,6 +86,32 @@ class TelemetryConfig(_FrozenModel):
     port: int = 9101
 
 
+class SkarabFieldConfig(_FrozenModel):
+    """How the control plane reaches the **SKARAB field contract**.
+
+    The field operations (acquire/stop/stats) are the ones documented by
+    ``pipelines/python/uirapuru_decimation8_1k.py``: a payload on input, one
+    JSON object on stdout, the log on stderr and the exit codes ``0`` (ok),
+    ``1`` (execution failure) and ``2`` (invalid payload).
+
+    This section names the script and the interpreter that has ``casperfpga``
+    (Python 2.7 in the field); *where* it runs is
+    :class:`LauncherConfig`'s job -- ``kind = "local"`` runs it here,
+    ``kind = "ssh"`` runs it on the machine that is on the 40GbE network.
+    """
+
+    #: path of the field script, on the machine that runs it; empty means the
+    #: control plane has no way to reach the board and only ``--simulate`` works
+    script: str = ""
+    #: interpreter with ``casperfpga``/``progska`` installed (Python 2.7)
+    python: str = ""
+    #: payload (device profile YAML) handed to ``--payload``; when empty the
+    #: profile is looked up as ``<launcher.profile_dir>/<profile>.config.yaml``
+    payload: str = ""
+    #: how long one field operation may take before it is aborted
+    timeout_s: float = Field(default=300.0, gt=0.0)
+
+
 class Settings(_FrozenModel):
     """Resolved configuration of the whole uirapuru_control application.
 
@@ -99,3 +125,4 @@ class Settings(_FrozenModel):
     launcher: LauncherConfig = Field(default_factory=LauncherConfig)
     metrics: MetricsConfig = Field(default_factory=MetricsConfig)
     telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
+    skarab: SkarabFieldConfig = Field(default_factory=SkarabFieldConfig)

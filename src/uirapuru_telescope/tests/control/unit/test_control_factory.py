@@ -11,12 +11,14 @@ a local ``uirapuru_orchestrator`` launcher by default and an SSH launcher when
 
 from __future__ import annotations
 
+from uirapuru_control.adapters.field_skarab_controller import FieldSkarabController
 from uirapuru_control.adapters.http_metrics import HttpMetricsServer
 from uirapuru_control.adapters.local_launcher import OrchestratorLocalLauncher
+from uirapuru_control.adapters.simulated_controller import SimulatedSkarabController
 from uirapuru_control.adapters.ssh_launcher import SshLauncher
 from uirapuru_control.application.scheduler import Scheduler
 from uirapuru_control.domain.plan import parse_observation_plan
-from uirapuru_control.factory import build_control_stack
+from uirapuru_control.factory import build_control_stack, build_skarab_controller
 
 
 def test_factory_local_kind_wires_local_orchestrator_launcher() -> None:
@@ -40,3 +42,24 @@ def test_factory_ssh_kind_wires_ssh_launcher() -> None:
     ).settings()
     stack = build_control_stack(settings)
     assert isinstance(stack.scheduler._launcher, SshLauncher)
+
+
+def test_factory_selects_the_controller_for_the_run() -> None:
+    """Simulated runs never contact the board; field runs speak the contract."""
+    settings = parse_observation_plan({"launcher": {"kind": "local"}}).settings()
+    assert isinstance(build_skarab_controller(settings, simulate=True), SimulatedSkarabController)
+    field = build_skarab_controller(settings, simulate=False)
+    assert isinstance(field, FieldSkarabController)
+
+
+def test_control_stack_uses_the_same_controller_choice() -> None:
+    """The stack keeps the scheduler and the CLI looking at one wiring."""
+    settings = parse_observation_plan({"launcher": {"kind": "local"}}).settings()
+    assert isinstance(
+        build_control_stack(settings, simulate=True).scheduler._controller,
+        SimulatedSkarabController,
+    )
+    assert isinstance(
+        build_control_stack(settings, simulate=False).scheduler._controller,
+        FieldSkarabController,
+    )

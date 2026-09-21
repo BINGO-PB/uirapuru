@@ -37,6 +37,7 @@ from uirapuru_control.config import (
     MetricsConfig,
     SchedulerConfig,
     Settings,
+    SkarabFieldConfig,
     TelemetryConfig,
 )
 from uirapuru_control.domain.models import ObservationRequest, SkarabConfig
@@ -136,6 +137,7 @@ class ObservationPlan(_FrozenModel):
     launcher: LauncherConfig = Field(default_factory=LauncherConfig)
     metrics: MetricsConfig = Field(default_factory=MetricsConfig)
     telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
+    skarab: SkarabFieldConfig = Field(default_factory=SkarabFieldConfig)
     observations: tuple[Observation, ...] = ()
     #: SDHDF metadata groups that are *not* derivable from the observations
     #: (project, observer, telescope, receiver description, ...)
@@ -149,6 +151,7 @@ class ObservationPlan(_FrozenModel):
             launcher=self.launcher,
             metrics=self.metrics,
             telemetry=self.telemetry,
+            skarab=self.skarab,
         )
 
 
@@ -162,6 +165,7 @@ _PLAN_SECTIONS = (
     "launcher",
     "metrics",
     "telemetry",
+    "skarab",
     "observations",
     "metadata",
 )
@@ -210,6 +214,7 @@ def parse_observation_plan(raw: Mapping[str, Any]) -> ObservationPlan:
         "launcher": raw.get("launcher", {}),
         "metrics": raw.get("metrics", {}),
         "telemetry": raw.get("telemetry", {}),
+        "skarab": raw.get("skarab", {}),
         "observations": raw.get("observations", []),
         "metadata": raw.get("metadata", {}),
     }

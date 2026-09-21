@@ -118,6 +118,34 @@ class ObservationResult(_FrozenModel):
     message: str = ""
 
 
+class SkarabOperationResult(_FrozenModel):
+    """Outcome of one SKARAB field operation (acquire/stop/stats).
+
+    Mirrors the result contract of the field script: ``ok`` is the exit status
+    and ``status`` its own verdict, so a mismatch (a zero exit with a failed
+    operation) stays visible instead of being flattened into a boolean.
+    ``report`` carries the whole JSON object the script printed -- the board
+    identity and links for ``stats``, the effective ADC/register/stream state
+    for ``acquire`` -- so nothing the script reported is lost on the way here.
+    """
+
+    action: Literal["acquire", "stop", "stats"]
+    ok: bool
+    status: str = ""
+    exit_code: int = 0
+    error: str | None = None
+    duration_s: float | None = None
+    warnings: list[str] = Field(default_factory=list)
+    report: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def summary(self) -> str:
+        """One line describing the operation, for logs and the CLI."""
+        verdict = "ok" if self.ok else "fail"
+        detail = self.error or self.status or "no detail"
+        return f"{self.action}: {verdict} (exit {self.exit_code}) - {detail}"
+
+
 class SystemSample(_FrozenModel):
     """Host system telemetry (disk/mem/cpu/traffic) for the dashboard.
 

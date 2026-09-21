@@ -1,11 +1,12 @@
 """src/uirapuru_telescope/apps/uirapuru_control/src/uirapuru_control/factory.py
 
 Composition root (Fase 6): wires the real adapters behind the ports used by
-the scheduler, according to the resolved :class:`Settings` — a local
+the scheduler, according to the resolved :class:`Settings` -- a local
 subprocess launcher (``uirapuru_orchestrator`` on the same machine) or a
 remote SSH launcher (orchestrator on the LAN acquisition machine), the
-AF_UNIX telemetry source, the HTTP metrics/monitor server and a simulated
-SKARAB controller (real ``casperfpga`` hardware is a later hardware phase).
+AF_UNIX telemetry source, the HTTP metrics/monitor server and the SKARAB
+controller: the field one (the py2.7 script that talks to the board) or the
+loopback one when the run is simulated.
 
 :func:`build_control_stack` returns a :class:`ControlStack` shared by the
 CLI ``run`` command and by the integration/E2E tests, so the wiring is
@@ -24,6 +25,7 @@ import sys
 from dataclasses import dataclass
 
 from uirapuru_control.adapters.daemon import write_pid_file
+from uirapuru_control.adapters.field_skarab_controller import FieldSkarabController
 from uirapuru_control.adapters.http_metrics import HttpMetricsServer
 from uirapuru_control.adapters.json_state import JsonStateStore
 from uirapuru_control.adapters.local_launcher import OrchestratorLocalLauncher
@@ -35,6 +37,7 @@ from uirapuru_control.adapters.unix_telemetry import UnixTelemetrySource
 from uirapuru_control.application.metrics import MetricsStore
 from uirapuru_control.application.scheduler import Scheduler
 from uirapuru_control.config import Settings
+from uirapuru_control.ports.controller import SkarabControllerPort
 from uirapuru_control.ports.launcher import ProcessLauncherPort
 
 
@@ -57,6 +60,20 @@ class ControlStack:
         self.metrics_server.stop()
 
 
+def build_skarab_controller(settings: Settings, *, simulate: bool = True) -> SkarabControllerPort:
+    """Select the SKARAB controller: the field one, or the loopback one.
+
+        ``simulate`` is what ``uirapuru_control run --simulate`` (the default) and
+    the E2E tests use: the board is never contacted. Otherwise the controller
+    drives the field contract -- the py2.7 script named by ``[skarab]``, run here
+    or on the acquisition machine per ``[launcher]`` -- which is the same code
+    path ``make pipeline_run`` uses in the field.
+    """
+    if simulate:
+        return SimulatedSkarabController()
+    return FieldSkarabController(settings.skarab, settings.launcher)
+
+
 def build_control_stack(
     settings: Settings,
     *,
@@ -68,14 +85,14 @@ def build_control_stack(
     ``db_url`` is forwarded to the acquisition process so the data server
     registers the observation/product in the catalog on close; ``simulate``
     runs the orchestrator in loopback (``uirapuru_acquire --simulate``, no
-    hardware).
+    hardware) and keeps the controller from contacting the board.
     """
     launcher_cfg = settings.launcher
     clock = SystemClock()
     metrics = MetricsStore(clock, window_s=60.0)
     metrics_server = HttpMetricsServer(metrics, settings.metrics.host, settings.metrics.port)
     telemetry = UnixTelemetrySource(settings.telemetry.socket_path)
-    controller = SimulatedSkarabController()
+    controller = build_skarab_controller(settings, simulate=simulate)
     state_store = JsonStateStore(settings.control.state_path)
     log = build_logger("uirapuru_control", log_dir=settings.control.log_dir)
 

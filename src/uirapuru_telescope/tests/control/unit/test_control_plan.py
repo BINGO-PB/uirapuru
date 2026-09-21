@@ -97,3 +97,29 @@ def test_parse_empty_plan() -> None:
     assert plan.acquisition.device_profile == "uirapuru_decimation8_1k"
     assert plan.observations == ()
     assert build_observation_requests(plan) == []
+
+
+def test_parse_skarab_field_section() -> None:
+    """``[skarab]`` names how the field contract is reached, not the hardware."""
+    plan = parse_observation_plan(
+        {
+            "skarab": {
+                "script": "pipelines/python/uirapuru_decimation8_1k.py",
+                "python": "/home/valmir/workspace/venv_py27/bin/python",
+                "payload": "observations/first_run/first_run_dec8_1k.config.yaml",
+                "timeout_s": 120.0,
+            }
+        }
+    )
+    skarab = plan.settings().skarab
+    assert skarab.script == "pipelines/python/uirapuru_decimation8_1k.py"
+    assert skarab.python.endswith("venv_py27/bin/python")
+    assert skarab.payload.endswith("first_run_dec8_1k.config.yaml")
+    assert skarab.timeout_s == 120.0
+
+
+def test_parse_skarab_defaults_are_empty_and_safe() -> None:
+    """A plan that says nothing about the field reaches no board."""
+    skarab = parse_observation_plan({}).settings().skarab
+    assert (skarab.script, skarab.python, skarab.payload) == ("", "", "")
+    assert skarab.timeout_s == 300.0

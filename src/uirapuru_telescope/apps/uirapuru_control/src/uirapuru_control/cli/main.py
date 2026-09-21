@@ -12,6 +12,10 @@ Typer CLI entry point for uirapuru_control.
 - ``status`` (Fase 7) shows the persisted last control state; an interrupted
   session is reported and can be aborted consistently with ``--abort``.
 - ``check-remote`` validates the SSH target (Fase 5).
+- ``skarab`` groups the SKARAB field operations the operator drives by hand:
+  ``stats`` (read-only), ``acquire`` (configure + enunciate the stream),
+  ``stop`` and ``session`` (the whole observation in one command). They speak
+  the same contract ``make pipeline_run`` uses in the field.
 
 # BINGO Collaboration
 # @BINGO-PB
@@ -27,13 +31,26 @@ from pathlib import Path
 import typer
 
 from uirapuru_control.config import Settings
+from uirapuru_control.domain.models import SkarabConfig, SkarabOperationResult
 from uirapuru_control.domain.plan import ObservationPlan, load_observation_plan
 from uirapuru_control.domain.states import ControlState, is_terminal
+from uirapuru_control.ports.controller import SkarabControllerPort
 
 app = typer.Typer(
     name="uirapuru_control",
     help="Uirapuru control application: scheduler, telemetry and metrics for SKARAB observations.",
 )
+
+skarab_app = typer.Typer(
+    name="skarab",
+    help=(
+        "SKARAB field operations on the board the plan names: stats (read-only), "
+        "acquire (configure + enunciate the stream), stop, and session (the whole "
+        "observation: acquire, receive, record and register)."
+    ),
+    no_args_is_help=True,
+)
+app.add_typer(skarab_app, name="skarab")
 
 
 class _RunContext:
@@ -312,3 +329,183 @@ def check_remote(
         raise typer.Exit(code=1)
     message = f"ssh target {target} is reachable"
     typer.echo(message)
+
+
+# -------------------------- SKARAB field operations --------------------------
+
+
+def _skarab_controller(settings: Settings, *, simulate: bool) -> SkarabControllerPort:
+    """Build the SKARAB controller of one command: the field one, or loopback."""
+    from uirapuru_control.factory import build_skarab_controller
+
+    return build_skarab_controller(settings, simulate=simulate)
+
+
+def _skarab_highlights(result: SkarabOperationResult) -> list[str]:
+    """The few lines an operator reads before the whole report."""
+    report = result.report
+    lines: list[str] = []
+    board = report.get("board")
+    if isinstance(board, dict):
+        version = board.get("embedded_software_version", "?")
+        lines.append(f"board  : {board.get('host', '?')} (embedded software {version})")
+        links = board.get("ethernet_links")
+        if isinstance(links, dict):
+            lines.append(f"links  : {links.get('raw', '?')}")
+    design = report.get("design")
+    if isinstance(design, dict):
+        clock = design.get("clock_source", "?")
+        lines.append(f"design : clk_src={clock} build={design.get('build_date', '?')}")
+    adc = report.get("adc")
+    if isinstance(adc, dict):
+        lines.append(f"adc    : ddc_centre_freq={adc.get('actual_ddc_centre_freq', '?')} Hz")
+    spead = report.get("spead")
+    if isinstance(spead, dict):
+        lines.append(f"spead  : {spead.get('destinations', '?')}")
+    stream = report.get("stream")
+    if isinstance(stream, dict):
+        lines.append(
+            f"stream : {stream.get('register', '?')} {stream.get('first', '?')}"
+            f" -> {stream.get('second', '?')} (running={stream.get('running', '?')})"
+        )
+    return lines
+
+
+def _echo_skarab(result: SkarabOperationResult, *, as_json: bool) -> None:
+    """Print one operation: the raw report with ``--json``, else its summary."""
+    if as_json and result.report:
+        typer.echo(json.dumps(result.report, indent=2, sort_keys=True))
+        return
+    typer.echo(result.summary)
+    for line in _skarab_highlights(result):
+        typer.echo(line)
+    for warning in result.warnings:
+        typer.echo(f"warning: {warning}")
+
+
+@skarab_app.command("stats")
+def skarab_stats(
+    plan: Path | None = typer.Option(
+        None, "--plan", help="Observation plan TOML (observation.toml)."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the whole result object."),
+    simulate: bool = typer.Option(
+        False, "--simulate", help="Loopback: report a simulated board, contact nothing."
+    ),
+) -> None:
+    """Read the board identity, links and running design (read-only)."""
+    plan_obj = load_observation_plan(_require_plan(plan))
+    controller = _skarab_controller(plan_obj.settings(), simulate=simulate)
+    result = controller.stats()
+    _echo_skarab(result, as_json=as_json)
+    if not result.ok:
+        raise typer.Exit(code=result.exit_code or 1)
+
+
+@skarab_app.command("acquire")
+def skarab_acquire(
+    plan: Path | None = typer.Option(
+        None, "--plan", help="Observation plan TOML (observation.toml)."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the whole result object."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the operation that would run, then exit."
+    ),
+    simulate: bool = typer.Option(
+        False, "--simulate", help="Loopback: configure a simulated board, contact nothing."
+    ),
+) -> None:
+    """Configure the board and enunciate the stream (the field ``--acquire``)."""
+    plan_obj = load_observation_plan(_require_plan(plan))
+    settings = plan_obj.settings()
+    profile = plan_obj.acquisition.device_profile
+    if dry_run:
+        from uirapuru_control.adapters.field_skarab_controller import FieldSkarabController
+
+        field = FieldSkarabController(settings.skarab, settings.launcher)
+        problem = field.preflight("acquire", profile)
+        typer.echo(
+            json.dumps(
+                {
+                    "profile": profile,
+                    "payload": field.payload(profile),
+                    "command": field.command("acquire", profile),
+                    "problem": problem,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        if problem is not None:
+            raise typer.Exit(code=2)
+        return
+    controller = _skarab_controller(settings, simulate=simulate)
+    result = controller.acquire(SkarabConfig(profile=profile))
+    _echo_skarab(result, as_json=as_json)
+    if not result.ok:
+        raise typer.Exit(code=result.exit_code or 1)
+
+
+@skarab_app.command("stop")
+def skarab_stop(
+    plan: Path | None = typer.Option(
+        None, "--plan", help="Observation plan TOML (observation.toml)."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the whole result object."),
+    simulate: bool = typer.Option(
+        False, "--simulate", help="Loopback: report a simulated board, contact nothing."
+    ),
+) -> None:
+    """End the operation: disable the ADC data output (never reprograms)."""
+    plan_obj = load_observation_plan(_require_plan(plan))
+    controller = _skarab_controller(plan_obj.settings(), simulate=simulate)
+    result = controller.stop()
+    _echo_skarab(result, as_json=as_json)
+    if not result.ok:
+        raise typer.Exit(code=result.exit_code or 1)
+
+
+@skarab_app.command("session")
+def skarab_session(
+    plan: Path | None = typer.Option(
+        None, "--plan", help="Observation plan TOML (observation.toml)."
+    ),
+    output_dir: Path | None = typer.Option(
+        None, "--output-dir", help="Directory for the SDHDF output files."
+    ),
+    db_url: str | None = typer.Option(None, "--db-url", help="Catalog database URL."),
+    simulate: bool = typer.Option(
+        True, "--simulate/--no-simulate", help="Run the acquisition in loopback (no hardware)."
+    ),
+    pid_file: str | None = typer.Option(
+        None, "--pid-file", help="Override the PID file path (default: control.pid_file)."
+    ),
+) -> None:
+    """The field session in one command: acquire, receive, record and register.
+
+    The telescope-side counterpart of ``make session``: it drives the board
+    with the ``[skarab]`` settings, receives the stream, writes the SDHDF file
+    and registers the run and its products in the catalog. With
+    ``--no-simulate`` the field pre-flight runs first, so a missing script,
+    interpreter or payload fails before anything is started.
+    """
+    plan_obj = load_observation_plan(_require_plan(plan))
+    settings = plan_obj.settings()
+    if not simulate:
+        from uirapuru_control.adapters.field_skarab_controller import FieldSkarabController
+
+        field = FieldSkarabController(settings.skarab, settings.launcher)
+        problem = field.preflight("acquire", plan_obj.acquisition.device_profile)
+        if problem is not None:
+            typer.echo(problem)
+            raise typer.Exit(code=2)
+    code = _run_plan(
+        settings,
+        plan_obj,
+        output_dir=output_dir,
+        db_url=db_url,
+        simulate=simulate,
+        pid_file=pid_file or settings.control.pid_file,
+    )
+    if code:
+        raise typer.Exit(code=code)
