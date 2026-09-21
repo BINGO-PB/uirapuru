@@ -12,6 +12,12 @@ telescópio (run `gnss_30min_b`: 1 793 integrações, `dropped = 0`), o `catalog
 verify` voltou a `missing=1` e a janela deixou o seu relatório de sessão — o MVP
 parte 2 fechou.
 
+Mais tarde na mesma data: uma **segunda tomada de 30 min** (`gnss_30min_c`: 1 792
+integrações, `dropped = 0`, `verify` em `missing=1, ok=53`), a correção da **marca
+de início** do recorder (abaixo) e o primeiro disparo da **janela de 3 h** — que
+morreu em 56 s e expôs um defeito de receptor capaz de matar qualquer janela longa
+(abaixo). Corrigido o defeito, a janela de 3 h foi reaberta como `gnss_3h_b`.
+
 Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito conhecido
 
 ## Concluído
@@ -117,6 +123,19 @@ registers:
       filho (`--simulate` dispensa, porque a placa falsa é código py3). O **upload** em si
       continua dependendo do item do `progska` acima: hoje a sessão de campo usa
       `upload_fpg = false`
+- [ ] 🐞 **Uma sessão deixa a placa parada e a sessão seguinte não a levanta**: o teardown
+      desabilita a saída do ADC (`--stop`) e a etapa de aquisição do orquestrador não
+      configura a placa (`No module named uirapuru_acquire.skarab`, o item `[~]` acima) —
+      então a janela seguinte grava **zero quadros**. Hoje ela ao menos fecha o run como
+      `ABORTED` e sai com 3 (o `[x]` da política de 0 quadros), mas o preço é a janela
+      inteira perdida. Medido em 2026-09-21: o pré-voo da janela de 3 h achou a placa ociosa
+      e foi preciso um `uirapuru_control skarab acquire --plan <plano>` **antes** de disparar
+      a sessão. Consertar de um dos dois lados: a etapa de `acquire` configurar a placa, ou a
+      sessão recusar-se a começar com o stream parado. **Junto disso, o indicador de pré-voo
+      está errado**: `acc_cnt` não diz se o stream corre (medido `14 -> 14` enquanto 1 heap/s
+      chegava na porta) e o `stream.running` do `skarab stats` deu **falso negativo** — o
+      teste que decide é escutar `10.10.20.1:8512` (~2 pacotes de 8288 B por heap = ~2 pps =
+      1 amostra/s)
 - [ ] Levar ao BINGO_SDHDF as pendências do contrato de metadados (ADR-0012 §6): alargar
       `OBSERVATION_TYPE`/`RECEIVER`/`DATE`/`LABEL`, um campo que aceite
       `POLARISATION_TYPE` como **lista** (o `|S4` não cabe `xx,yy,re_xy,im_xy`), uma
@@ -131,6 +150,29 @@ registers:
       `net/99-urapuru-40gbe.conf` (aplicado e persistido na bingo-02), o receptor passa a
       avisar no log quando o buffer concedido é pequeno demais, e o ajuste virou seção de
       `docs/howtos/udp-stream-test.md`
+- [x] 🔴 Um datagrama corrompido **matava o receptor** (`MemoryError`) — corrigido em
+      2026-09-21 (commit `15e1baf`). O `HeapAssembler.feed` dimensionava o buffer do heap com
+      o `payload_offset` lido do próprio datagrama (`0x8003`) e nenhum limite o continha: um
+      único immediate de 48 bits com um bit virado pede gigabytes de alocação. Medido no
+      primeiro disparo da janela de 3 h: **53 quadros em 56 s** e o receptor morto (run 10,
+      `gnss_3h`, produto de 1,0 MB registrado no catálogo); o que o reinício fez com isso
+      está no item seguinte. Agora `parse_packet` recusa qualquer payload que passe de
+      `MAX_HEAP_BYTES` — a área que a **própria placa** declara em `0x8002` (512 KiB) — e o
+      datagrama vira `malformed`, contado e nunca levantado, como o docstring de `feed` já
+      prometia. O contador também estava **invisível** (`SpeadStats` não o carregava e a
+      linha periódica do receptor não o imprimia), então um stream doente não se distinguia
+      de um sadio: ambos agora mostram `malformed=`. Medido depois, na placa: **2
+      malformados no início** (logo após o `cnt_rst` do `acquire`), nenhum depois, com
+      `dropped=0` e 1 quadro/s
+- [ ] 🐞 Uma aquisição que **crasha reinicia e reescreve o próprio produto**: a política de
+      reinício do orquestrador (3 tentativas) reabre e re-fecha o run a cada tentativa, e cada
+      ciclo reescreve o SDHDF e registra o produto de novo. Observado em 2026-09-21 junto com
+      o item acima: `gnss_3h` (run 10) fechou como **`completed`** com 53 quadros numa janela
+      de 56 s. É a mesma família do `[x]` "0 quadros → `ABORTED`", mas por outro caminho: ali
+      o run não tem dado nenhum, aqui tem dado *insuficiente* — e "completed" esconde um
+      receptor que morreu no meio. Decidir a política (não reiniciar depois do primeiro produto
+      gravado? exigir `--force` para reiniciar por cima? registrar o número de reinícios no
+      run?) é decisão do autor
 - [x] 🔴 `uirapuru-catalog verify` na bingo-02 acusava `missing=9` (`firmware`,
       `register_map`, `control_software`, `config_profile` do modo `first_run_dec8_1k`)
       para os dois runs. **Resolvido em 2026-09-21**; a hipótese confirmou-se — o caminho
@@ -173,8 +215,9 @@ registers:
       receptor — **1,0006 s por amostra**, que é a integração de 1 s que o profile declara.
       O `100` é o oposto (3667 dump/s) e serve ao ensaio de taxa, não a uma observação. O que
       fazia a cadência *parecer* 0,832 s é o defeito da marca de tempo, no item abaixo
-- [ ] 🐞 O recorder carimba o início da observação **no primeiro flush**, não no começo da
-      aquisição: com `flush_seconds = 300`, o `UTC_START` do SDHDF chega ~300 s atrasado, e
+- [x] 🐞 **Corrigido em 2026-09-21** (commit `2dfdd73`): o recorder carimbava o início da
+      observação **no primeiro flush**, não no começo da aquisição: com `flush_seconds = 300`,
+      o `UTC_START` do SDHDF chegava ~300 s atrasado, e
       com ele o `UTC_END`, o `INTEGRATION_TIME`, o `t_exptime` e o `utc_start`/`utc_end` do
       run no catálogo. Medido nas duas tomadas de 30 min de 2026-09-21: a recepção correu de
       19:37:56,738 a 20:07:49,758 (1793 s) com 1792 quadros, mas o `metadata/history` mostra
@@ -183,9 +226,11 @@ registers:
       tempo do produto científico está errada em ~5 min, o `INTEGRATION_TIME` sai 0,832 s em
       vez de 1,000 s (é a janela truncada dividida pelo número de amostras) e o aviso do
       ADR-0012 *the frames' own spacing (2.213 s) disagrees with the session clock (0.832 s)*
-      compara duas cifras **ambas** erradas. Correção provável: o sink capturar o instante de
-      início na própria construção (o recorder é spawnado antes do stream) em vez de no
-      primeiro flush
+      compara duas cifras **ambas** erradas. A correção é a prevista: o sink captura o
+      instante de início na própria **construção** (antes de o receptor abrir o socket, o que
+      o recorder é spawnado antes do stream), e o teste que cobre isso **falha** contra o
+      comportamento antigo — com uma espera de 2 s, o carimbo caía em `22:39:36`, fora da
+      janela que termina em `22:39:34`
 - [ ] 🐞 `scripts/inpe_verify.py`: a sonda de I2C roda **antes** de inicializar o yellow
       block do ADC e pode dar "mudo" com o ADC bom (no `uirapuru_decimation8_1k.py` já foi
       movida para depois do `enable_skarab_adc_dout(False)` e virou aviso)

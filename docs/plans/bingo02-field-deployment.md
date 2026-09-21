@@ -4,9 +4,11 @@
 > pedido). Código, nomes de símbolos e mensagens de commit seguem inglês,
 > conforme convenção do repositório (`AGENTS.md`).
 >
-> Status: **estrutura implantada e verificada, e a observação real correu por
-> este caminho** (§3.2 e §3.3). O que falta está em "Pendências", com os pontos
-> de decisão que precisam do autor.
+> Status: **estrutura implantada e verificada, e as observações reais correram por
+> este caminho** (§3.2 e §3.3). Das pendências deste plano, três já fecharam
+> (§5.1, §5.2 e §5.5); o que resta está em "Pendências", com os pontos de decisão
+> que precisam do autor. O §4.8 registra o defeito que a primeira tentativa de
+> janela longa expôs, e o §5.7 o que ele deixou em aberto.
 
 ## 1. Por que a bingo-02
 
@@ -28,6 +30,13 @@ máquinas compartilham é o `/share` da bingo-02, montado na bingo-01 em
 | Ambiente Python 2.7 de campo | cópia do venv validado da bingo-01 para `/share/lbarosi/UIRAPURU/venvs/` na bingo-02 | Python 2.7.15 + casperfpga `0.1.dev952` (fork Peralex) + PyYAML 5.4.1 + `bin/progska` |
 | Placa streamando | último relatório real de sessão: 68 451 pacotes a 56.7 MB/s | `data/sessao_20260920T164343Z.json` |
 | Leitura real da placa por este caminho | `skarab stats` OK, `exit 0`, `status ok` | §3.1 |
+
+A cifra de 56.7 MB/s da linha "placa streamando" mede o **ensaio de taxa**, não
+uma observação: `pipelines/yaml/uirapuru_decimation8_1k.config.yaml` traz
+`acc_len: 100` (≈3 667 *dumps*/s ⇒ ~6 840 pps), enquanto o perfil das observações
+traz `acc_len: 366210` (≈1 *dump*/s ⇒ ~2 pacotes de 8 288 B por segundo, 16,6 kB/s,
+16 478 B por amostra). As duas cifras sempre foram coerentes — mediam configurações
+diferentes —, e a cadência de uma janela de observação é a de **1 s** (§3.3).
 
 O `uv sync` roda no **workspace** de `src/uirapuru_telescope` e resolve as
 quatro aplicações *e* o `uirapuru_catalog` (que entra por path) — não é preciso
@@ -153,8 +162,14 @@ ADR-0012 e **nenhuma delas regressão**:
 
 - a etapa de aquisição **não configura a placa** (`No module named
   uirapuru_acquire.skarab`) — a gravação só acontece porque a placa já está
-  configurada e acumulando, o que o `skarab stats` do pré-voo mostra
-  (`stream.running: true`). Sessão não assistida continua sendo risco;
+  configurada e acumulando. **O `stream.running` do pré-voo não serve para afirmar
+  isso** (§4.8): ele deu `false` com o stream chegando normalmente, e `acc_cnt` é
+  contador de acumulação, não indicador de fluxo — o que decide é escutar a porta
+  (`10.10.20.1:8512`, ~2 pacotes de 8 288 B por heap). E como o **teardown de uma
+  sessão desabilita a saída do ADC**, toda janela seguinte precisa de um `skarab
+  acquire` explícito antes de disparar: em 2026-09-21 o pré-voo da janela de 3 h
+  achou a placa ociosa e a sessão teria gravado **zero quadros**. Sessão não
+  assistida continua sendo risco;
 - a escala de *ticks* do SPEAD segue sem resolução, e o recorder registra o
   desacordo no log (*the frames' own spacing (2.213 s) disagrees with the
   session clock (0.833 s)*), usando o relógio de parede.
@@ -265,9 +280,58 @@ defeitos que valem para qualquer máquina:
    expor `/usr/include` não serve, porque traz a glibc do host e quebra em
    `bits/libc-header-start.h`.
 
+### 4.8 Um datagrama corrompido matava o receptor — e o reinício reescrevia o produto
+
+O primeiro disparo da janela de 3 h morreu em **56 s**, com o `exit 0` de sempre:
+53 quadros recebidos (1/s, correto) e então, no meio de um datagrama,
+
+```
+spead_packets.py, in feed:  buffer.extend(bytes(end - len(buffer)))  ->  MemoryError
+```
+
+O `HeapAssembler` dimensionava o buffer do heap com o `payload_offset` lido do
+**próprio datagrama** (`0x8003`) e nada o continha. Os immediates são de 48 bits,
+então basta um bit virado para o pacote pedir gigabytes — e a promessa do próprio
+método (*a malformed one is counted, never raised*) valia para todo caminho menos
+esse.
+
+Medido depois do conserto, na placa: **2 datagramas malformados nos primeiros
+segundos** da janela (logo depois do `cnt_rst` do `acquire`, que reconfigura o
+emissor) e mais alguns **esporádicos** ao longo dela — todos contados e
+descartados, com `dropped = 0` e a cadência de 1 quadro/s intacta (a contagem
+final está em §3.4). A janela anterior não sobreviveu ao primeiro deles; esta
+contou cada um e seguiu.
+
+A correção (commit `15e1baf`) põe o limite onde o erro **pode** ser levantado:
+`parse_packet` recusa qualquer payload que passe de `MAX_HEAP_BYTES` — a área que
+a **própria placa** declara no `0x8002` (512 KiB) —, e o datagrama vira
+`malformed`, contado e descartado. O limite é seguro em qualquer caso de
+fatiamento (`end ≤ max(payload_length, len(data))`, e ambos são limitados).
+
+Duas lições que valem além deste caso:
+
+- **o defeito era invisível**: `SpeadStats` não carregava o contador de
+  malformados e a linha periódica do receptor não o imprimia, então um stream
+  doente não se distinguia de um são. Agora ambos mostram `malformed=`;
+- **o reinício reescrevia o produto**: com 3 tentativas automáticas, cada ciclo
+  reabria e re-fechava o run e regravava o SDHDF. O run 10 (`gnss_3h`) ficou
+  `completed` com 53 quadros e 56 s de janela — é o §5.7.
+
 ## 5. Pendências (o que a próxima janela retoma)
 
-### 5.1 Sessão fechada: reforçar no **arquivo**, não só no banco
+### 5.1 Sessão fechada: reforçar no **arquivo**, não só no banco — **resolvido**
+
+**Resolvido em 2026-09-21.** A recusa passou a ser da cadeia inteira: o
+`SdhdfSink` confere o arquivo **antes de criá-lo ou truncá-lo**
+(`_guard_existing_file`, `adapters/sdhdf_writer.py`) e levanta `FileExistsError`,
+que o `uirapuru_record` traduz no status de saída **4**. Quem sabe o que está
+fazendo tem duas saídas deliberadas: `--append` (acrescenta este *pass* ao
+arquivo, e as integrações já escritas ficam) e `--force` (começa uma sessão nova
+por cima). Um arquivo que **não** é de um run fechado e registrado (uma sessão
+interrompida, ou um run deixado aberto de propósito — §5.2) é retomado, não
+recusado. O que resta é o **momento** em que a guarda corre: §5.8.
+
+O problema, como foi pedido:
 
 Hoje o catálogo recusa registrar um run fechado (`RunAlreadyClosedError`), mas o
 caminho do SDHDF é determinístico (`<output_dir>/<sessão>.hdf`): a segunda
@@ -278,7 +342,17 @@ linha no banco — o lugar natural é o recorder, antes de criar/truncar o
 arquivo, com uma saída deliberada (`--force`/`--append`) para quem sabe o que
 está fazendo.
 
-### 5.2 Observação explicitamente aberta (passes não simultâneos)
+### 5.2 Observação explicitamente aberta (passes não simultâneos) — **resolvido**
+
+**Resolvido em 2026-09-21.** O caminho de uso existe agora, nas três camadas: o
+catálogo ganhou `close_run(..., leave_open=True)`, que registra o arquivo (hash,
+produtos e o cache `sdhdf_*`) mas **não** fecha o run — ele segue `RUNNING`, sem
+`utc_end` e sem `t_exptime` (commits `07615cf` e `24b6046`); o recorder expõe isso
+como `--leave-open` (config `record.leave_open`, commit `826a205`), com testes dos
+dois lados; e a execução seguinte reconhece o arquivo pelo `utc_end is None`
+registrado e o retoma em vez de recusá-lo (§5.1).
+
+O problema, como foi pedido:
 
 Uma observação pode reunir dados que **não** são obtidos ao mesmo tempo — uma
 calibração `hot`/`cold` depois do céu, por exemplo. O modelo do catálogo já
@@ -312,7 +386,17 @@ catálogo. Da parte documental, o JSON do `stats` e o resumo da sessão estão e
 §4.1; falta a **estrutura do SDHDF** (os datasets, o `flags`/`weights` do
 template e o eixo de produto), que ainda não está escrita em lugar nenhum.
 
-### 5.5 `exit 0` com 0 quadros: um run não deveria virar `completed`
+### 5.5 `exit 0` com 0 quadros: um run não deveria virar `completed` — **resolvido**
+
+**Resolvido em 2026-09-21**: a política escolhida foi **`ABORTED`**.
+`_run_status(frames)` (`adapters/sdhdf_writer.py`) devolve `RunStatus.ABORTED`
+quando não entrou **nenhuma** integração, o recorder sai com um status próprio
+(**3**, `EXIT_NOTHING_RECORDED`) e o aviso vai para o stderr — um *wrapper*
+distingue isso de um crash (1) ou de um erro de uso (2). O arquivo continua
+registrado como produto (existe e é auditável), mas o run não finge sucesso.
+Coberto por teste, com o caso vazio e o caso normal.
+
+O problema, como foi pedido:
 
 A sessão de 2026-09-21 gravou `completed` com 0 quadros porque nada no caminho
 verifica o critério de sucesso do runbook ("o receiver conta quadros > 0").
@@ -338,7 +422,8 @@ O que fechou o caso, em 2026-09-21:
    existente — só `register_register_map` e `register_config_profile` o faziam.
    Agora as quatro atualizam, com teste para as duas que faltavam;
 3. `import design` + `verify` → **`missing=1, ok=47`** (antes: `missing=33,
-   ok=15`).
+   ok=15`); depois da segunda série de 30 min e da retomada da janela de 3 h, a
+   mesma verificação dá **`missing=1, ok=53`**.
 
 O único `missing` que resta é o produto `first_run.hdf`, registrado na
 bingo-01: o arquivo daquele produto **não está nesta árvore**, e o
@@ -346,6 +431,27 @@ bingo-01: o arquivo daquele produto **não está nesta árvore**, e o
 `353c2c6c…` gravado). Corrigir o caminho apontaria o registro para um arquivo
 diferente e trocaria `missing` por `mismatch` — uma afirmação falsa. O
 `missing` é a resposta honesta, e é assim que fica.
+
+### 5.7 O reinício automático reescreve o produto de uma aquisição que morreu
+
+A política de reinício do orquestrador (3 tentativas) reabre e re-fecha o run a
+cada ciclo, reescrevendo o SDHDF e registrando o produto de novo. Medido em
+2026-09-21 junto com o defeito do §4.8: o run 10 (`gnss_3h`) fechou como
+**`completed`** com 53 quadros numa janela de 56 s — a mesma família do §5.5,
+por outro caminho: ali o run não tem dado nenhum, aqui tem dado *insuficiente*, e
+a palavra "completed" esconde um receptor que morreu no meio.
+
+Decisão do autor: não reiniciar depois do primeiro produto gravado, exigir
+`--force` para reiniciar por cima, ou registrar o número de reinícios no run.
+
+### 5.8 A guarda do arquivo chega 5 minutos tarde
+
+O §5.1 recusa corretamente um arquivo já registrado, mas a guarda corre no
+**primeiro flush** (`flush()` é quem chama `_ensure_file()`, e o primeiro flush
+só acontece `flush_seconds` depois do primeiro quadro — 300 s no perfil de
+campo). Uma sessão que seria recusada ainda consome 5 min de placa antes de
+descobrir. Conferir no **construtor** do sink fecha isso — e é onde a marca de
+início da observação passou a ser capturada (commit `2dfdd73`).
 
 ## 6. Onde continuar
 

@@ -113,9 +113,16 @@ deste ensaio: a escala de *ticks* do SPEAD continua sem resolução (o recorder
 usa o relógio de parede e avisa — *the frames' own spacing (2.213 s) disagrees
 with the session clock (0.833 s)*), e a etapa de aquisição **não configura a
 placa** (`No module named uirapuru_acquire.skarab`), de modo que a gravação só
-aconteceu porque a placa já estava configurada e acumulando — o que o
-`skarab stats` do pré-voo confirmou (`stream.running: true`, `acc_cnt`
-avançando).
+aconteceu porque a placa já estava configurada e acumulando.
+
+**Correção (2026-09-21, medido depois):** o `skarab stats` do pré-voo **não**
+confirma isso. O `stream.running` deu `false` com o stream chegando normalmente e
+o `acc_cnt` ficou parado (`14 -> 14`, medido) enquanto 1
+heap por segundo entrava na porta — é contador de acumulação, não indicador de
+fluxo, e o aviso do `--acquire` (*o contador acc_cnt nao avancou… confira o
+PPS/trigger*) é **falso alarme** neste design. O teste que decide é escutar
+`10.10.20.1:8512`: o esperado é ~2 pacotes de 8 288 B por heap (numa janela de
+observação, `packets = 2 × heaps`, ou seja ~2 pps = 1 amostra/s).
 
 ## 5. Diagnóstico de falhas (o que já aconteceu e por quê)
 
@@ -170,6 +177,20 @@ avançando).
    monitor`, `ADC configurado....... None` e veredito `ATENCAO: aquisicao falhou`.
    A cópia passou a ir por um arquivo temporário (`fetch_remote` no runner), que é o
    que preserva a evidência também nesse caso.
+12. **A sessão seguinte não levanta a placa** — o teardown de uma sessão desabilita a
+   saída do ADC (`--stop`) e a etapa de aquisição do orquestrador **não** configura a
+   placa (item 10 e a correção do §4.1), então a janela seguinte grava **zero quadros**
+   e fecha o run como `aborted` (item 8). Antes de disparar uma sessão, confirme que a
+   placa emite (escutando `10.10.20.1:8512`) e, se não emitir, levante-a com
+   `uirapuru_control skarab acquire --plan <plano>` — medido em 2026-09-21, foi o que
+   impediu uma janela de 3 h de ser gravada vazia.
+13. **O receptor morria com `MemoryError`** — um único datagrama com o immediate
+   `0x8003` (offset do payload) corrompido pedia gigabytes de buffer e derrubava a
+   aquisição em ~1 min (53 quadros em 56 s, com reinício automático reescrevendo o
+   produto). Corrigido em 2026-09-21 (commit `15e1baf`), com o limite posto no
+   `parse_packet`: se voltar a acontecer, a linha periódica do receptor traz
+   `malformed=` — o número de datagramas recusados — e a cadência de quadros não é
+   afetada.
 
 ## 6. Checklist antes da sessão
 
@@ -178,6 +199,10 @@ avançando).
 - [ ] mezanino ADC que o design espera presente e com firmware compatível (2.3+)
 - [ ] `dest_ip`/`dest_port` do YAML na rede `10.10.20.0/24`
 - [ ] ninguém usando a placa (o `--acquire` reconfigura o ADC e os contadores)
+- [ ] a placa está **emitindo** — quem escuta `10.10.20.1:8512` vê ~2 pacotes de
+      8 288 B por segundo (o `acc_cnt` do `stats` **não** responde isso: §4.1); se
+      não estiver, `uirapuru_control skarab acquire --plan <plano>` **antes** da sessão
+      (§5, item 12)
 - [ ] monitor UDP subindo **antes** da aquisição
 
 ## 7. Artefatos
