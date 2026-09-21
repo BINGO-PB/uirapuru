@@ -1,5 +1,16 @@
 # Relatório — Ecossistema SDHDF + Uirapuru + uirapuru_control (2026-09-04)
 
+> **Retrato de 2026-09-04** — este documento descreve o workspace **daquela
+> data** e está vencido em vários pontos. Desde então: o engine SDHDF saiu deste
+> repositório (vive no [`BINGO_SDHDF`](https://github.com/BINGO-PB/BINGO_SDHDF),
+> standalone) e o catálogo virou `uirapuru_catalog`; `uirapuru_acquire` e
+> `uirapuru_record` deixaram de ser "esqueleto testável; hardware pendente" e já
+> gravaram SDHDF de **placa real** (ver
+> [`bingo02-field-deployment.md`](bingo02-field-deployment.md) §3.2 e §3.3); e o
+> receptor SPEAD real existe, em `uirapuru_acquire/receiver/spead_packets.py`, e
+> **não** usa `spead2` (o docstring do módulo diz por quê). O estado vivo está em
+> [`todo.md`](../../todo.md) e no plano de campo, não aqui.
+>
 > Documento de acompanhamento (português). Mostra a estrutura e as
 > funcionalidades de cada subsistema do workspace e o estado de cada um
 > (funcional × stub × pendente de hardware/CI). Fases do controle:

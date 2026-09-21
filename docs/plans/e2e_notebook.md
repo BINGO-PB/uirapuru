@@ -4,8 +4,17 @@
 > pedido). Código, nomes de símbolos e mensagens de commit seguem inglês,
 > conforme convenção do repositório (`AGENTS.md`).
 >
-> **Status: PLANO rev.3 — item map INAF incorporado (2026-09-15); aguardando
-> aval para implementar.**
+> **Status: rev.3 implementada.** As fases F1–F8 fecharam em 2026-09-15 (§6) e o
+> notebook `notebooks/01_E2E_BINGO_SDHDF.ipynb` existe na raiz do repositório e está
+> **executado** (as 5 células de código com saída gravada), contra o fake SKARAB do
+> próprio caminho. Na mesma cadeia, o caminho guiado contra a **placa real** também
+> já rodou: `notebooks/00_observation.ipynb`, plano
+> `observations/first_run/observation_30min.toml` (ver
+> [`bingo02-field-deployment.md`](bingo02-field-deployment.md) §3.3). O que resta são
+> as perguntas abertas do §9.
+>
+> **Estado do cabeçalho original (rev.3, 2026-09-15):** item map INAF incorporado;
+> aguardando aval para implementar — o aval foi dado e a implementação está feita.
 >
 > Os caminhos `notebooks/...` deste plano são relativos à **raiz do
 > repositório**: é onde a pasta vive agora (`src/uirapuru_telescope/notebooks/`
@@ -746,7 +755,7 @@ carga hot levanta o contínuo e não tem linha).
    acquire bind SPEAD → controlador emite); o `settle` atual de 0,5 s pode não
    bastar com dois sockets → tornar configurável e/ou esperar um "ready" logado.
 
-## 8. Ordem de execução (após aval)
+## 8. Ordem de execução (após aval) — histórico, aval dado em 2026-09-15
 
 ```
 F1 (split py2.7 × py3) → F2 (SpeadStreamServer) → F3 (SpeadFrameSource)
