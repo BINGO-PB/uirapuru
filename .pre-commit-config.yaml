@@ -42,9 +42,9 @@ repos:
       # `make pipeline_doc`, the session reports of `mk/session.mk`, the
       # vendored assets and the notebook/database runtime outputs.
       - id: trailing-whitespace
-        exclude: ^(pipelines/(fpg|slx|yaml)/|data/|assets/)|[.](fpg|slx|png|jpg|jpeg|pdf|docx|db|hdf|hdf5)$
+        exclude: ^(pipelines/(fpg|slx|yaml)/|data/|assets/)|[.](fpg|slx|bin|pcap|png|jpg|jpeg|pdf|docx|db|hdf|hdf5)$
       - id: end-of-file-fixer
-        exclude: ^(pipelines/(fpg|slx|yaml)/|data/|assets/)|[.](fpg|slx|png|jpg|jpeg|pdf|docx|db|hdf|hdf5)$
+        exclude: ^(pipelines/(fpg|slx|yaml)/|data/|assets/)|[.](fpg|slx|bin|pcap|png|jpg|jpeg|pdf|docx|db|hdf|hdf5)$
       - id: check-yaml
       - id: check-added-large-files
         # Bitstreams (.fpg) and Simulink models (.slx) legitimately exceed

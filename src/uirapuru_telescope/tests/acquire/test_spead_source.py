@@ -17,7 +17,11 @@ import numpy as np
 import pytest
 
 from uirapuru_acquire.frame import pack_frame, unpack_frame
-from uirapuru_acquire.receiver.spead_source import SpeadFrameSource
+from uirapuru_acquire.receiver.spead_source import (
+    SpeadFrameSource,
+    buffer_warning,
+    granted_receive_buffer,
+)
 from uirapuru_acquire.skarab.adapters.spead_stream_server import (
     PAYLOAD_WORD_BYTES,
     TIMESTAMP_SCALE_HZ,
@@ -52,6 +56,29 @@ def _drain(source: SpeadFrameSource, expected: int, timeout: float = 5.0) -> lis
         if frame is not None:
             frames.append(frame)
     return frames
+
+
+def test_buffer_warning_explains_a_clamped_receive_buffer() -> None:
+    """A small buffer is the difference between "no frames" and a fix."""
+    message = buffer_warning(425984, 1 << 26)
+
+    assert message is not None
+    assert "425984" in message
+    assert "net.core.rmem_max" in message
+    assert "sysctl -w net.core.rmem_max=67108864" in message
+
+
+def test_buffer_warning_is_silent_when_the_buffer_fits_a_heap() -> None:
+    assert buffer_warning(1 << 20, 1 << 26) is None
+    assert buffer_warning(1 << 26, 1 << 26) is None
+
+
+def test_granted_receive_buffer_reports_the_kernel_value() -> None:
+    """The probe reports what the kernel grants, not what was asked."""
+    granted = granted_receive_buffer(1 << 20)
+
+    # the kernel doubles the request at most; the point is that it answered
+    assert 0 < granted <= (1 << 21)
 
 
 def test_decodes_frames_sent_over_spead() -> None:

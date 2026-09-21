@@ -5,23 +5,17 @@ side. It decodes the raw payload into spectra, keeps its own chunking of the
 decoded frames and republishes them as ``URPU`` frames for the downstream
 chain (see ``docs/plans/e2e_notebook.md`` section 5.2/5.3).
 
-Three details of the ``spead2`` binding shape this adapter:
+The datagrams are read by :mod:`~uirapuru_acquire.receiver.spead_packets`, not
+by ``spead2``: the firmware declares a 512 KiB heap (``0x8002``) and sends the
+16 KiB of one frame, so every heap would be "incomplete" -- and the payload of
+an incomplete heap is not reachable through the ``spead2`` API (see that module
+for the measurement and the wire layout). The reassembled heap payload is
+handed to :class:`~uirapuru_acquire.receiver.payload.PayloadLayout` as bytes;
+the layout itself (word order, component order and endianness) stays
+provisional until the capture it documents validates them.
 
-- the top bit of an item id marks a 48-bit immediate value, and ``spead2``
-  **strips that bit when decoding** (``0x9009`` arrives as ``0x1009``), so the
-  local item group declares the *logical* ids for the immediates while the
-  payload keeps its wire id ``0x1800``;
-- the payload bytes are only reachable through a locally declared item group
-  (``ItemGroup.update``), because ``RawItem`` exposes just the id and the
-  immediate value. Declaring the map locally also matches the INAF contract:
-  the stream carries no descriptors;
-- ``0x1800`` is an **addressed data item**: ``spead2`` reassembles its bytes
-  from the packet bookkeeping immediates (``0x8003`` payload offset, ``0x8004``
-  payload length) while building the heap, and those ids never reach the item
-  group (verified on spead2 4.5.0). The reassembled payload is therefore stored
-  as **bytes** and only then handed to :class:`~uirapuru_acquire.receiver.
-  payload.PayloadLayout`, whose word order, component order and endianness stay
-  provisional until a real INAF capture validates them.
+The item ids below are the **wire** ids: nothing strips the immediate bit here
+(``spead2`` reports ``0x9009`` as ``0x1009``).
 
 This module is part of the Python 3 receiver layer (the SKARAB-side subset
 lives in ``uirapuru_acquire.skarab``).
@@ -33,10 +27,10 @@ lives in ``uirapuru_acquire.skarab``).
 from __future__ import annotations
 
 import logging
+import socket
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
@@ -44,10 +38,10 @@ from uirapuru_acquire.frame import pack_frame
 from uirapuru_acquire.receiver.payload import (
     DEFAULT_WORD_DTYPE,
     FLAT_PROJECTION,
-    ID_PAYLOAD,
     PAYLOAD_WORD_BYTES,
     PayloadLayout,
 )
+from uirapuru_acquire.receiver.spead_packets import AssembledHeap, HeapAssembler
 
 # INAF wire item ids (see docs/plans/e2e_notebook.md section 5.2).
 ID_TS_SCALE = 0x9009
@@ -57,34 +51,62 @@ ID_SYNC_TIME = 0x9027
 ID_CLOCK = 0x9046
 ID_TIMESTAMP = 0x9600
 
-#: Bit that marks a 48-bit immediate value in an item id.
+#: Bit that marks a 48-bit immediate value in an item id (the wire ids below
+#: carry it; this parser never strips it).
 IMMEDIATE_BIT = 0x8000
 
-#: Immediates are declared without the immediate bit, as spead2 strips it.
-_IMMEDIATE_IDS = (
-    ID_TS_SCALE,
-    ID_CENTRE_FREQ,
-    ID_INT_TIME,
-    ID_SYNC_TIME,
-    ID_CLOCK,
-    ID_TIMESTAMP,
-)
-
 _DEFAULT_BUFFER = 1 << 26  # 64 MiB socket receive buffer
+#: Below this a burst of heaps no longer fits in the socket: heaps land
+#: incomplete and no frame is ever assembled out of them.
+_MIN_RECEIVE_BUFFER = 1 << 20
+#: Largest datagram accepted (the board sends 8288 B; ``spead2`` uses 9200).
+_MAX_DATAGRAM = 9200
 _POLL = 0.05
 
 
+def granted_receive_buffer(requested: int = _DEFAULT_BUFFER) -> int:
+    """Return the ``SO_RCVBUF`` the kernel really grants (it clamps silently).
+
+    An unprivileged process never gets more than ``net.core.rmem_max``: asking
+    for 64 MiB on a host left at the 208 KiB default yields 416 KiB, which is
+    smaller than the payload of a single SPEAD heap (512 KiB), so every heap
+    arrives incomplete. The probe runs on a throwaway socket, not on the one
+    bound to the stream, and needs no privileges.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(requested))
+        return int(probe.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF))
+    finally:
+        probe.close()
+
+
+def buffer_warning(granted: int, requested: int = _DEFAULT_BUFFER) -> str | None:
+    """Explain a clamped receive buffer, or ``None`` when it is big enough."""
+    if granted >= _MIN_RECEIVE_BUFFER:
+        return None
+    message = (
+        f"UDP receive buffer is {granted} bytes but {requested} were asked for: "
+        "the kernel clamps SO_RCVBUF at net.core.rmem_max, so SPEAD heaps arrive "
+        "incomplete and no frame is assembled; on this host run "
+        f"`sysctl -w net.core.rmem_max={requested}`"
+    )
+    return message
+
+
 def logical_id(item_id: int) -> int:
-    """Return the id ``spead2`` reports for an immediate item."""
+    """Return the id ``spead2`` reports for an immediate item (0x9009 -> 0x1009)."""
     return item_id & ~IMMEDIATE_BIT
 
 
 @dataclass(frozen=True)
 class SpeadStats:
-    """Receiver counters (``spead2`` stream statistics plus our own)."""
+    """Receiver counters (our own, plus what the datagrams say about the stream)."""
 
     heaps: int
     packets: int
+    #: Heaps that never became a frame: dropped because too many were open at
+    #: once (``evicted``) or because they were shorter than a payload word.
     incomplete_heaps: int
     single_packet_heaps: int
     frames: int
@@ -118,13 +140,12 @@ class SpeadFrameSource:
         self._payload_projection = payload_projection
         self._payload_word_bytes = int(payload_word_bytes)
         self._chunk_frames = max(1, int(chunk_frames))
-        self._ring_heaps = int(ring_heaps)
+        #: How many heaps may be open at once while their packets arrive; the
+        #: board sends a heap as two back-to-back packets.
+        self._max_open_heaps = max(1, int(ring_heaps))
         self._logger = logger
-        # the spead2 objects are untyped (no stubs) and only exist while open
-        self._spead2: Any = None
-        self._thread_pool: Any = None
-        self._stream: Any = None
-        self._group: Any = None
+        self._socket: socket.socket | None = None
+        self._assembler = HeapAssembler(max_open=self._max_open_heaps)
         self._pending: deque[bytes] = deque()
         self._last_payload: bytes | None = None
         self._heaps = 0
@@ -132,74 +153,73 @@ class SpeadFrameSource:
         self._chunks = 0
         self._dropped = 0
         self._payload_bytes = 0
-        self._stats: Any = None
 
     # -- lifecycle ----------------------------------------------------
     def open(self, port: int) -> None:
-        """Bind the SPEAD stream to ``port`` and prepare the item map."""
-        import spead2
-        import spead2.recv
-
-        self._spead2 = spead2
-        self._thread_pool = spead2.ThreadPool()
-        ring_config = spead2.recv.RingStreamConfig(
-            heaps=self._ring_heaps,
-            incomplete_keep_payload_ranges=True,
-        )
-        self._stream = spead2.recv.Stream(
-            self._thread_pool, spead2.recv.StreamConfig(), ring_config
-        )
-        self._stream.add_udp_reader(int(port), buffer_size=_DEFAULT_BUFFER)
-        self._group = spead2.ItemGroup()
-        self._declare_items(self._group)
-        self._stats = self._stream.stats
+        """Bind a UDP socket to ``port`` and start assembling heaps."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _DEFAULT_BUFFER)
+        # the kernel may have clamped the buffer asked above: say so now, while
+        # it is still a configuration problem and not a session with no frames
+        warning = buffer_warning(granted_receive_buffer(_DEFAULT_BUFFER))
+        if warning is not None and self._logger is not None:
+            self._logger.warning(warning)
+        sock.bind(("", int(port)))
+        self._socket = sock
         if self._logger is not None:
             self._logger.info("receiving SPEAD (INAF 64-48) on port %s", port)
 
-    def _declare_items(self, group: Any) -> None:
-        """Declare the INAF item map locally (the stream carries no descriptors).
-
-        ``0x1800`` is declared as an *addressed* item: a ``(payload_word_bytes,)``
-        array of unsigned bytes, which is how ``spead2`` reconstructs the bytes
-        addressed at offset ``0`` of the heap data area.
-        """
-        u48 = np.dtype(">u4")
-        for item_id in _IMMEDIATE_IDS:
-            group.add_item(logical_id(item_id), f"item_{item_id:#06x}", "", (), u48)
-        group.add_item(ID_PAYLOAD, "payload", "", (self._payload_word_bytes,), np.dtype(">u1"))
-
     def close(self) -> None:
-        if self._stream is not None:
-            self._stream.stop()
-        if self._thread_pool is not None:
-            self._thread_pool.stop()
-        self._stream = None
-        self._group = None
-        self._thread_pool = None
+        if self._socket is not None:
+            self._socket.close()
+        self._socket = None
         self._pending.clear()
 
     # -- receiving ----------------------------------------------------
     def read_chunk(self, timeout: float = _POLL) -> list[bytes]:
         """Decode up to ``chunk_frames`` heaps and return the packed frames.
 
-        This is the chunking step: the socket/ring buffer is drained in
-        batches so the downstream chain is not ping-ponged per datagram.
+        This is the chunking step: the datagrams are drained in batches so the
+        downstream chain is not ping-ponged per packet. The socket read is what
+        closes heaps: a heap is ready when a packet of a newer one arrives.
         """
-        if self._stream is None:
+        if self._socket is None:
             return []
         frames: list[bytes] = []
         deadline = time.monotonic() + max(timeout, 0.0)
         while len(frames) < self._chunk_frames:
-            heap = self._next_heap(deadline)
-            if heap is None:
+            self._receive(deadline)
+            heaps = self._assembler.take(self._chunk_frames - len(frames))
+            for heap in heaps:
+                frame = self._decode(heap)
+                if frame is not None:
+                    frames.append(frame)
+            if time.monotonic() >= deadline:
                 break
-            frame = self._decode(heap)
-            if frame is not None:
-                frames.append(frame)
         if frames:
             self._chunks += 1
         self._pending.extend(frames)
         return frames
+
+    def _receive(self, deadline: float) -> None:
+        """Read datagrams from the socket until ``deadline`` and assemble them."""
+        sock = self._socket
+        if sock is None:
+            return
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            sock.settimeout(min(remaining, _POLL))
+            try:
+                data = sock.recv(_MAX_DATAGRAM)
+            except TimeoutError:
+                return
+            except OSError:
+                # a socket error is not worth killing the receiver for: the
+                # session reports the frames and the counters either way
+                return
+            self._assembler.feed(data)
 
     def receive(self, timeout: float = _POLL) -> bytes | None:
         """Return the next ``URPU`` frame, refilling the chunk when empty."""
@@ -209,45 +229,31 @@ class SpeadFrameSource:
             return None
         return self._pending.popleft()
 
-    def _next_heap(self, deadline: float) -> Any:
-        while True:
-            try:
-                heap = self._stream.get_nowait()
-            except self._spead2.Empty:
-                if time.monotonic() >= deadline:
-                    return None
-                time.sleep(0.005)
-                continue
-            self._heaps += 1
-            if isinstance(heap, self._spead2.recv.IncompleteHeap):
-                self._dropped += 1
-                continue
-            return heap
+    def _decode(self, heap: AssembledHeap) -> bytes | None:
+        """Turn one assembled heap into an ``URPU`` frame.
 
-    def _decode(self, heap: Any) -> bytes | None:
-        """Turn one SPEAD heap into an ``URPU`` frame.
-
-        The bytes of the addressed item ``0x1800`` are stored verbatim first
-        (``len(raw)`` is the ``0x8004`` payload length of the heap); decoding
-        into a spectrum is a separate, provisional step.
+        The payload is the heap's data area as the packets spelled it out -- for
+        the board, ``nchannels x 4 products x 4 bytes`` (see the module
+        docstring of ``receiver/spead_packets.py``); a heap shorter than one
+        payload word has nothing to decode and is counted as dropped.
         """
-        self._group.update(heap)
-        raw = np.asarray(self._group["payload"].value).tobytes()
+        raw = heap.payload
         self._last_payload = raw
         if len(raw) < self._payload_word_bytes:
             self._dropped += 1
             return None
         self._payload_bytes += len(raw)
         spectrum = self._layout.spectrum(raw, self._nchannels, self._payload_projection)
-        timestamp = self._timestamp_seconds()
+        timestamp = self._timestamp_seconds(heap.immediates)
         self._frames += 1
+        self._heaps += 1
         return bytes(pack_frame(heap.cnt, timestamp, spectrum))
 
-    def _timestamp_seconds(self) -> float:
-        """Rebuild a UNIX timestamp from the INAF immediates."""
-        sync_time = float(np.asarray(self._group[f"item_{ID_SYNC_TIME:#06x}"].value))
-        ticks = float(np.asarray(self._group[f"item_{ID_TIMESTAMP:#06x}"].value))
-        scale = float(np.asarray(self._group[f"item_{ID_TS_SCALE:#06x}"].value)) or 1.0
+    def _timestamp_seconds(self, immediates: dict[int, int]) -> float:
+        """Rebuild a UNIX timestamp from the INAF immediates of one heap."""
+        sync_time = float(immediates.get(ID_SYNC_TIME, 0))
+        ticks = float(immediates.get(ID_TIMESTAMP, 0))
+        scale = float(immediates.get(ID_TS_SCALE, 0)) or 1.0
         return sync_time + ticks / scale
 
     # -- introspection ------------------------------------------------
@@ -273,16 +279,12 @@ class SpeadFrameSource:
 
     def stats(self) -> SpeadStats:
         """Snapshot of the receiver counters."""
-        raw = self._stats or {}
+        opened = self._assembler
         return SpeadStats(
-            heaps=self._heaps,
-            packets=int(raw["packets"]) if "packets" in raw else 0,
-            incomplete_heaps=int(raw["incomplete_heaps_evicted"])
-            if "incomplete_heaps_evicted" in raw
-            else 0,
-            single_packet_heaps=int(raw["single_packet_heaps"])
-            if "single_packet_heaps" in raw
-            else 0,
+            heaps=opened.heaps,
+            packets=opened.packets,
+            incomplete_heaps=opened.evicted + self._dropped,
+            single_packet_heaps=opened.single_packet_heaps,
             frames=self._frames,
             chunks=self._chunks,
             dropped=self._dropped,
