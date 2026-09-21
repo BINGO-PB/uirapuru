@@ -115,6 +115,18 @@ device profile do plano principal, com `duration_s = 1800` e o run
 (`gnss_2h_b`). A receita da máquina (bingo-02, 40GbE, kernel e DSN) está na
 seção 7 do próprio notebook.
 
+`observation_30min_c.toml` é a **segunda tomada** do mesmo elenco: mesmo
+hardware, mesmo `device_profile` e as mesmas integrações de 1 s, com run próprio
+(`gnss_30min_c`) para que nenhuma tomada reescreva o produto da outra. Ela roda
+pelo `uirapuru_control skarab session` — o notebook continua apontando para a
+primeira. As duas tomadas ficaram reprodutíveis: 1793 e 1792 amostras com
+`dropped = 0`, cadência medida de **1,0006 s por amostra** e SDHDF válido.
+
+> O `INTEGRATION_TIME` que o arquivo grava sai menor (~0,83 s) porque o recorder
+> carimba o `UTC_START` no **primeiro flush** (`flush_seconds = 300`), não no
+> começo da aquisição — a janela do arquivo começa ~300 s tarde e a divisão pelo
+> número de amostras herda o erro. Está no backlog do `todo.md`.
+
 ## O que é sucesso
 
 - `skarab stats` responde com a identidade da placa e os links (o `raw` deve
