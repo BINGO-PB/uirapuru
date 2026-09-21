@@ -7,6 +7,11 @@ produtos do payload no eixo de produto do SDHDF (commit `9604a2a`; ver
 [`docs/adr/0012-sdhdf-metadata-contract.md`](docs/adr/0012-sdhdf-metadata-contract.md)
 e [`docs/howtos/acquisition-session.md`](docs/howtos/acquisition-session.md)).
 
+No mesmo dia a **série real de 30 minutos** correu ponta a ponta pela cadeia do
+telescópio (run `gnss_30min_b`: 1 793 integrações, `dropped = 0`), o `catalog
+verify` voltou a `missing=1` e a janela deixou o seu relatório de sessão — o MVP
+parte 2 fechou.
+
 Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito conhecido
 
 ## Concluído
@@ -126,18 +131,22 @@ registers:
       `net/99-urapuru-40gbe.conf` (aplicado e persistido na bingo-02), o receptor passa a
       avisar no log quando o buffer concedido é pequeno demais, e o ajuste virou seção de
       `docs/howtos/udp-stream-test.md`
-- [~] 🔴 `uirapuru-catalog verify` na bingo-02 acusa `missing=9` (`firmware`,
+- [x] 🔴 `uirapuru-catalog verify` na bingo-02 acusava `missing=9` (`firmware`,
       `register_map`, `control_software`, `config_profile` do modo `first_run_dec8_1k`)
-      para os dois runs: **hipótese confirmada em 2026-09-21** — o caminho gravado era
-      absoluto da máquina que registrou (o YAML gerado trazia `/share/lbarosi/UIRAPURU/...`).
-      Consertado no código: o catálogo grava o caminho **relativo à raiz do repositório**
-      quando o artefato está dentro dela e resolve assim na leitura
-      (`uirapuru_catalog.application.paths`, com o `verify` passando por ele), e o gerador
-      (`scripts/fpg_registers_doc.py`) escreve os caminhos do `.fpg` e do script relativos.
-      **Falta na bingo-02**: regenerar o YAML (`make pipeline_doc` — ele também atualiza a
-      análise do script, por isso é um passo deliberado) e reimportar o design
-      (`uirapuru-catalog import design …`), porque as linhas já gravadas continuam com o
-      caminho antigo
+      para os dois runs. **Resolvido em 2026-09-21**; a hipótese confirmou-se — o caminho
+      gravado era absoluto da máquina que registrou (`/share/lbarosi/UIRAPURU/...`).
+      O gerador passou a escrever os caminhos do `.fpg` e do script relativos à raiz
+      (commit `54352af`) e o catálogo a gravar/resolver assim
+      (`uirapuru_catalog.application.paths`). Faltava a metade que a reimportação não
+      curava sozinha: `register_firmware` e `register_control_software` **não** atualizavam
+      o `path` de uma linha já existente — só `register_register_map` e
+      `register_config_profile` o faziam. Agora as quatro atualizam, com teste para as duas
+      que faltavam. Na bingo-02: `make pipeline_doc` + `import design`, e o `verify` foi de
+      `missing=33, ok=15` para **`missing=1, ok=47`**. O que resta é o produto
+      `first_run.hdf`, cujo arquivo não está nesta árvore e cujo homônimo local tem outro
+      sha256 (`d83105ef…` contra o `353c2c6c…` gravado): apontar o caminho para ele trocaria
+      `missing` por `mismatch`, então fica como está (ver
+      `docs/plans/bingo02-field-deployment.md` §5.6)
 - [x] 🔴 Sessão com `exit 0` e **0 quadros** registrada como `completed` no catálogo: **feito
       em 2026-09-21**. A política é fechar o run como **`ABORTED`** — o arquivo continua
       registrado como produto, mas o run não finge sucesso —, o recorder sai com o status
@@ -269,22 +278,27 @@ help
       → feito simulado (o mesmo caminho de código do hardware, com a placa falsa): 581 quadros
       por SPEAD, SDHDF válido `(581, 1, 1024, 1)`, run `first_run` ligado a `skarab_01` e ao modo
       `first_run_dec8_1k`, produto com hash no banco e `catalog verify` com 6 verificações ok
-- [~] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB) — o ambiente de campo
-      está de pé **dentro do repo** (`/share/uirapuru/venvs/casperfpga27`, py2.7.18 + fork
-      Peralex + PyYAML + progska portátil), o pré-voo passa (`skarab stats` exit 0, `acquire
-      --dry-run` com `problem: null`) e a **sessão real correu ponta a ponta** em 2026-09-21
-      (run `first_run_hw` no catálogo, pass, SDHDF e produto com hash) — com 0 quadros, pelo
-      buffer do socket (corrigido, ver o backlog). Falta: repetir a sessão com o buffer
-      ajustado (`skarab session --no-simulate`, com o bitstream
-      `observations/first_run/first_run_dec8_1k.fpg`), confirmar quadros > 0 e trazer os outputs
-      reais para os docs
+- [x] MVP (parte 2): a mesma observação no hardware (bingo-02 + SKARAB). **Fechado em
+      2026-09-21**: o ambiente de campo está de pé **dentro do repo**
+      (`/share/uirapuru/venvs/casperfpga27`, py2.7.18 + fork Peralex + PyYAML + progska
+      portátil), o pré-voo passa (`skarab stats` exit 0, `acquire --dry-run` com
+      `problem: null`) e a sessão real correu ponta a ponta. A série de 30 minutos pelo
+      notebook (plano `observations/first_run/observation_30min.toml`, run `gnss_30min_b`)
+      gravou **1 793 integrações com `dropped = 0`** num SDHDF de 29 545 058 B
+      (`valid: True (0 issues)`, `astronomy_data` `(1793, 4, 1024, 1)`) e fechou o run no
+      catálogo com produto e hash conferindo (*catalog and file agree*). Os outputs reais
+      estão em `docs/plans/bingo02-field-deployment.md` §3.2/§3.3 e em
+      `docs/howtos/acquisition-session.md` §4.1
 - [x] Construção de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
       → `notebooks/00_observation.ipynb`: o plano e o device profile, o
       pré-voo (`stats`, `acquire --dry-run`) e as propriedades da SKARAB, a execução
       (`skarab session`), a validação/estrutura/metadados do SDHDF, waterfall + espectro médio
       + potência total e as consultas ao catálogo (run, pass, produto, modo e artefatos).
-      Validado de ponta a ponta com o run simulado; os outputs ficam versionados, com a **DSN
-      redigida** (a célula que transmite o log da cadeia troca as credenciais por `***`)
+      Validado de ponta a ponta com o run simulado e, em 2026-09-21, **com o run real**
+      (`gnss_30min_b`: 1 793 quadros, `dropped = 0`, SDHDF válido) — sem precisar alterar uma
+      linha do notebook, porque `SIMULATE = False` já é o padrão. Os outputs ficam
+      versionados, com a **DSN redigida** (a célula que transmite o log da cadeia troca as
+      credenciais por `***`)
 - [x] Publicar o repositório na organização BINGO-PB
       → `BINGO-PB/uirapuru` (privado, como os demais da organiza\u00e7\u00e3o), `main` publicado; o repo local
       ganhou o remote `origin` (`git@github.com:BINGO-PB/uirapuru.git`)
@@ -328,3 +342,39 @@ help
       para lá. O venv py2.7 **só funciona pelo caminho em que foi criado** — invocar sempre
       por `/share/uirapuru/venvs/casperfpga27/bin/python`, nunca pelo caminho da bingo-01
       (`/share/share-bingo02/...`), senão dá `ImportError: No module named logging`
+- [x] Relatório da janela de 2026-09-21 (AGENTS.md §8) — `make session` rodado **na própria
+      bingo-02** (`SESSION_PY2=/share/uirapuru/venvs/casperfpga27/bin/python`) gerou
+      `data/sessao_20260921T164157Z.json`: ADC configurado (`adc_clk`, DDC 1120010375,98 Hz),
+      destino `10.10.20.1:8512`, `acc_cnt` de 7 → 1112 e **68 469 pacotes a 56,7 MB/s**.
+      Exigiu corrigir o runner: com `RX_HOST` apontando para esta mesma máquina, origem e
+      destino da cópia eram o mesmo `/tmp/...` e o `>` do `cat` truncava a evidência antes da
+      leitura — a aquisição fechava com `aquisicao_rc=0` e o relatório saía com `sem dados do
+      monitor` e veredito `ATENCAO: aquisicao falhou`. A cópia passou a ir por arquivo
+      temporário (`fetch_remote` em `scripts/uirapuru_session.sh`)
+- [ ] mecanismo para apagar registro do banco de dados
+- [ ] procedimento de freeze dos assets da observação, copiando os arquivos para pasta (possivelmente protegida)
+# Notas sobre DOCS
+
+## Introduction
+
+- Include section about Uirapuru in appendix: Mapa OSM, foto, descrição do feixe, possíveis backends.
+
+    - backends:
+        - SKARAB: fpg + config
+        - USRP: gnuradio + config
+        - Callisto: config
+
+- Remover net/ do projeto, isto é devops, não aplicattion
+
+- make deve fazer venv para rodar uirapuru-telescope
+
+- pipeline_run desacoplado da skarab
+
+
+- make session usa UDP client, não SPEAD, certo?
+
+- endpoint para enviar comandos seriais a skarab via uirapuru-telescope
+
+- Garantir validação científica dos dados declarados em observations.toml com a implmentação yaml.
+
+- Estimativa de tamanho de arquivos gerados e verificação de espaço disponível em disco.

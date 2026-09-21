@@ -42,6 +42,16 @@ O que o alvo faz (`scripts/uirapuru_session.sh`):
 Códigos de saída: `0` aquisição ok **e** stream chegando · `1` aquisição ok sem
 pacotes · `2` falha na aquisição · `3` falha de pré-checagem.
 
+O alvo funciona tanto da bingo-01 (o desenho original, com `RX_HOST` remoto)
+quanto **da própria bingo-02**, que é onde o projeto vive hoje: com
+`RX_HOST=192.168.10.1` a máquina que recebe é esta mesma, e o `SESSION_PY2` tem
+de apontar para o venv de campo do repositório — o do `/home/valmir` não tem
+PyYAML e a sessão morre na pré-checagem (§5, item 6).
+
+```bash
+make session SESSION_PY2=/share/uirapuru/venvs/casperfpga27/bin/python
+```
+
 ## 3. Receita de referência (script do INPE), independente da automação
 
 ```bash
@@ -68,6 +78,44 @@ $V/bin/python inpe_decimation8_1k_barosi.py 10.10.20.101 -l 100 -b inpe_decimati
 | BRAMs (espectro) | pico entre 36,74 e 36,93 dB em 970–1107 MHz |
 | stream UDP | **SPEAD v4**, pacotes de 8288 B em `10.10.20.1:10000` |
 | taxa medida | 73.242 pacotes / 10 s = 7.324 pps ≈ **60,7 MB/s (~486 Mb/s)** |
+
+### 4.1 O ensaio de 2026-09-21 — a cadeia do telescope e o mesmo stream
+
+Dois caminhos independentes foram exercitados no mesmo dia e **concordam na
+taxa**, que é a evidência de que o stream que a placa emite é o que o receptor
+do `uirapuru-telescope` consome.
+
+**(a) A série de 30 minutos pela cadeia do telescope** —
+`notebooks/00_observation.ipynb`, plano
+`observations/first_run/observation_30min.toml`, run `gnss_30min_b`:
+
+| Medida | Valor |
+|---|---|
+| Janela | 09:49:36 → 10:19:39 UTC (`duration_s = 1800`) |
+| Receptor | **1 793 quadros, `dropped = 0`** em todas as amostras de telemetria |
+| SDHDF | `observations/first_run/products/gnss_30min_b.hdf`, 29 545 058 B, `valid: True (0 issues)` |
+| `astronomy_data` | `(1793, 4, 1024, 1)` `float32` — o eixo de produto traz `xx`, `yy`, `re_xy`, `im_xy` |
+| Faixa / canais | 932,683 – 1307,317 MHz · 1024 canais · largura 366,2109375 kHz · centro 1120 MHz |
+| Contagens | mín. 4,171e6 · máx. 1,652e7 · média 1,395e7 |
+| Catálogo | run `gnss_30min_b` `completed`, 1 pass (`sky_1`), 1 produto, sha256 `6ff8c3ff17e5…`, *catalog and file agree* |
+
+**(b) A sessão de campo** (`make session`) →
+`data/sessao_20260921T164157Z.json`: ADC configurado (`adc_clk`, DDC
+1120010375,98 Hz), destino `10.10.20.1:8512`, `acc_cnt` de 7 → 1112
+(AVANCOU), **68 469 pacotes a 56,7 MB/s**.
+
+A taxa de (b) é a mesma que a sessão de 2026-09-20 mediu (56,7 MB/s) e é ela
+que entra na cadeia de (a): o que faltava em 2026-09-20 era o receptor saber
+montar o quadro a partir desses pacotes.
+
+Duas ressalvas aparecem no log de (a), ambas conhecidas e **não** regressões
+deste ensaio: a escala de *ticks* do SPEAD continua sem resolução (o recorder
+usa o relógio de parede e avisa — *the frames' own spacing (2.213 s) disagrees
+with the session clock (0.833 s)*), e a etapa de aquisição **não configura a
+placa** (`No module named uirapuru_acquire.skarab`), de modo que a gravação só
+aconteceu porque a placa já estava configurada e acumulando — o que o
+`skarab stats` do pré-voo confirmou (`stream.running: true`, `acc_cnt`
+avançando).
 
 ## 5. Diagnóstico de falhas (o que já aconteceu e por quê)
 
@@ -114,6 +162,14 @@ $V/bin/python inpe_decimation8_1k_barosi.py 10.10.20.101 -l 100 -b inpe_decimati
    o venv py2.7) e o orquestrador **checa antes de subir a cadeia**, apontando qual
    interpretador falhou; `--acquire-python` o escolhe e `--simulate` (placa falsa, que
    é código Python 3) dispensa a checagem.
+11. **Sessão rodando na própria máquina que recebe o stream** — com `RX_HOST`
+   apontando para esta máquina (é o caso da bingo-02, onde o projeto vive hoje) o log
+   do monitor e o JSON da aquisição são copiados de um caminho `/tmp` **para o mesmo
+   caminho**, e o `>` do `cat` truncava o arquivo antes da leitura. Sintoma: a
+   aquisição fecha com `aquisicao_rc=0` mas o relatório sai com `sem dados do
+   monitor`, `ADC configurado....... None` e veredito `ATENCAO: aquisicao falhou`.
+   A cópia passou a ir por um arquivo temporário (`fetch_remote` no runner), que é o
+   que preserva a evidência também nesse caso.
 
 ## 6. Checklist antes da sessão
 

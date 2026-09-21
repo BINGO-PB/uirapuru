@@ -4,9 +4,9 @@
 > pedido). Código, nomes de símbolos e mensagens de commit seguem inglês,
 > conforme convenção do repositório (`AGENTS.md`).
 >
-> Status: **estrutura implantada e verificada; a observação real ainda não
-> rodou por este caminho**. O que falta está em "Pendências", com os pontos de
-> decisão que precisam do autor.
+> Status: **estrutura implantada e verificada, e a observação real correu por
+> este caminho** (§3.2 e §3.3). O que falta está em "Pendências", com os pontos
+> de decisão que precisam do autor.
 
 ## 1. Por que a bingo-02
 
@@ -126,6 +126,42 @@ $TOOLS/uirapuru_control skarab session \
 
 A taxa que entra é a que o monitor de referência sempre mediu (7 371 pps,
 61,3 MB/s) — o que faltava era o receptor saber montar o quadro a partir dela.
+
+### 3.3 A série de 30 minutos pelo notebook (2026-09-21, 1 793 integrações)
+
+O caminho guiado — `notebooks/00_observation.ipynb`, **sem alterar uma linha do
+notebook** (`SIMULATE = False`, o padrão) — foi executado com o kernel
+`uirapuru` sobre o plano `observations/first_run/observation_30min.toml`:
+
+| Medida | Valor |
+|---|---|
+| Janela | 09:49:36 → 10:19:39 UTC (`duration_s = 1800`) |
+| Receptor | **1 793 quadros, `dropped = 0`** do início ao fim |
+| SDHDF | `gnss_30min_b.hdf`, **29 545 058 B**, `SDHDF valid: True (0 issues)` |
+| `astronomy_data` | `(1793, 4, 1024, 1)` `float32` · 932,683 – 1307,317 MHz |
+| Contagens | mín. 4,171e6 · máx. 1,652e7 · média 1,395e7 |
+| Catálogo | run `gnss_30min_b` `completed`, calib `sky`, 1 pass (`sky_1`), 1 produto, `catalog and file agree: True` |
+| Modo | `first_run_dec8_1k` — firmware `7548f6d75e1f`, script `506c0ac33299` |
+
+É o primeiro produto desta série a levar o **eixo de quatro produtos** (`xx`,
+`yy`, `re_xy`, `im_xy`) e o eixo de frequência lido de dentro do arquivo; o
+waterfall, o espectro médio e a potência total por integração saem na célula
+final do próprio notebook.
+
+Duas observações de operação que o ensaio confirmou, ambas já registradas no
+ADR-0012 e **nenhuma delas regressão**:
+
+- a etapa de aquisição **não configura a placa** (`No module named
+  uirapuru_acquire.skarab`) — a gravação só acontece porque a placa já está
+  configurada e acumulando, o que o `skarab stats` do pré-voo mostra
+  (`stream.running: true`). Sessão não assistida continua sendo risco;
+- a escala de *ticks* do SPEAD segue sem resolução, e o recorder registra o
+  desacordo no log (*the frames' own spacing (2.213 s) disagrees with the
+  session clock (0.833 s)*), usando o relógio de parede.
+
+Reproduzir exige a DSN exportada **antes** de abrir o kernel (o notebook não
+herda o que for exportado depois) — é o §4.5; as pendências que ainda cercam a
+janela estão em §5.
 
 ## 4. Aprendizados que custaram tempo
 
@@ -269,11 +305,12 @@ Depois do pré-voo em §3: rodar a observação real com o bitstream
 **outputs reais** — o JSON do `stats`, o resumo da sessão, a estrutura do SDHDF
 e o run no catálogo.
 
-O caminho está percorrido de ponta a ponta (§3.2): **29 761 quadros**, SDHDF
-válido de 122 MB e o run no catálogo. O que falta é só a parte documental —
-levar o JSON do `stats`, o resumo da sessão e a estrutura do SDHDF para os docs
-(dos três, a estrutura do arquivo é a que ainda não está escrita em lugar
-nenhum).
+O caminho está percorrido de ponta a ponta — **29 761 quadros** em §3.2 e
+**1 793 integrações** na série de 30 min de §3.3, com SDHDF válido e o run no
+catálogo. Da parte documental, o JSON do `stats` e o resumo da sessão estão em
+§3.2/§3.3 e em [`acquisition-session.md`](../howtos/acquisition-session.md)
+§4.1; falta a **estrutura do SDHDF** (os datasets, o `flags`/`weights` do
+template e o eixo de produto), que ainda não está escrita em lugar nenhum.
 
 ### 5.5 `exit 0` com 0 quadros: um run não deveria virar `completed`
 
@@ -284,16 +321,31 @@ falha: ele parece evidência. Decidir a política — aviso alto, `ABORTED`, ou 
 campo de contagem que o `verify` recuse — é decisão do autor, e o lugar
 técnico é o recorder no fechamento (mesma vizinhança da §5.1).
 
-### 5.6 `catalog verify` acusa `missing` nos artefatos do modo
+### 5.6 `catalog verify` acusa `missing` nos artefatos do modo — **resolvido**
 
-`uirapuru-catalog verify` (na bingo-02, rodado da raiz do repo e de
-`src/uirapuru_telescope`) reporta `missing=9`: `firmware`, `register_map`,
-`control_software` e `config_profile` do modo `first_run_dec8_1k`, para os dois
-runs. `catalog modes` mostra os hashes, então o registro existe — o que não
-resolve é o **caminho** gravado (a hipótese a confirmar é que o
-`import design` tenha registrado caminhos absolutos da bingo-01, ausentes na
-bingo-02). Vale checar as linhas do banco e, se for isso, registrar o caminho
-relativo ao repositório.
+`uirapuru-catalog verify` reportava `missing=9` (e `missing=33` depois que os
+runs de campo entraram): `firmware`, `register_map`, `control_software` e
+`config_profile` do modo `first_run_dec8_1k`. A hipótese estava certa — o
+`import design` havia registrado os **caminhos absolutos da bingo-01**
+(`/share/lbarosi/UIRAPURU/…`), que não existem na bingo-02.
+
+O que fechou o caso, em 2026-09-21:
+
+1. `make pipeline_doc` regenerou o YAML com os caminhos relativos à raiz
+   (commit `54352af`), e o `register_map` voltou a ser encontrado;
+2. o `import design` sozinho **não** bastava: `register_firmware` e
+   `register_control_software` não atualizavam o `path` de uma linha já
+   existente — só `register_register_map` e `register_config_profile` o faziam.
+   Agora as quatro atualizam, com teste para as duas que faltavam;
+3. `import design` + `verify` → **`missing=1, ok=47`** (antes: `missing=33,
+   ok=15`).
+
+O único `missing` que resta é o produto `first_run.hdf`, registrado na
+bingo-01: o arquivo daquele produto **não está nesta árvore**, e o
+`first_run.hdf` que existe aqui tem outro sha256 (`d83105ef…` contra o
+`353c2c6c…` gravado). Corrigir o caminho apontaria o registro para um arquivo
+diferente e trocaria `missing` por `mismatch` — uma afirmação falsa. O
+`missing` é a resposta honesta, e é assim que fica.
 
 ## 6. Onde continuar
 
