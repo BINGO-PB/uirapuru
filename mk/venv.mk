@@ -20,7 +20,20 @@ PROGSKA_SYSROOT_ENV ?= $(VENVS_DIR)/progska-sysroot
 PROGSKA_GLIBC       ?= 2.17
 PROGSKA_CONDA       ?= $(shell command -v mamba || command -v conda || echo conda)
 PROGSKA_CC          := $(PROGSKA_SYSROOT_ENV)/bin/x86_64-conda-linux-gnu-cc
-PROGSKA_PY2_INC     := $(PY27_SEED_DIR)/include/python2.7
+#  Headers do Python 2.7 vindos do proprio interpretador do venv: o venv pode
+#  ter sido criado sobre um python2.7 do sistema (o Ubuntu tem python2.7-dev),
+#  caso em que o ambiente semente do conda ($(PY27_SEED_DIR)) nao existe.
+PROGSKA_PY2_INC     ?= $(shell $(CASPERFPGA27_PY) -c "import distutils.sysconfig; print(distutils.sysconfig.get_python_inc())" 2>/dev/null || printf '%s' "$(PY27_SEED_DIR)/include/python2.7")
+#  Flags de include do Python 2.7 do venv (o `Python.h` do interpretador).
+#  O pyconfig.h por arquitetura NAO entra por `-I`: o Debian/Ubuntu mantem a
+#  glibc do host em /usr/include/<tripla>, e expor essa pasta no build do
+#  sysroot troca as headers de glibc antigas pelas do host. A receita leva so'
+#  o pyconfig.h para dentro do include do sysroot (veja progska_portable).
+PROGSKA_PY2_INCS    ?= $(shell $(CASPERFPGA27_PY) -c "import distutils.sysconfig; print('-I' + distutils.sysconfig.get_python_inc())" 2>/dev/null || printf '%s' "-I$(PY27_SEED_DIR)/include/python2.7")
+#  tripla multiarch do Python 2.7 (vazia quando o interpretador nao separa o
+#  pyconfig.h, caso do ambiente semente do conda)
+PROGSKA_PY2_MULTIARCH    ?= $(shell $(CASPERFPGA27_PY) -c "import distutils.sysconfig; print(distutils.sysconfig.get_config_var('MULTIARCH') or '')" 2>/dev/null)
+PROGSKA_PY2_ARCH_PYCONFIG := $(dir $(PROGSKA_PY2_INC))$(PROGSKA_PY2_MULTIARCH)/python2.7/pyconfig.h
 PROGSKA_PKG_DIR     := $(CASPERFPGA27_VENV)/lib/python2.7/site-packages/casperfpga
 PROGSKA_INPLACE_SO  := $(CASPERFPGA_REPO)/src/progska.so
 
@@ -72,8 +85,14 @@ progska_portable: progska_sysroot ## Compila progska.so e progska contra o sysro
 	fi
 	@set -e; src="$(PROGSKA_DIR)"; \
 	echo "  compilador: $(PROGSKA_CC)"; \
+	if [ -n "$(PROGSKA_PY2_MULTIARCH)" ] && [ -f "$(PROGSKA_PY2_ARCH_PYCONFIG)" ]; then \
+		echo "  pyconfig.h: $(PROGSKA_PY2_MULTIARCH) (copiado para o include do sysroot)"; \
+		mkdir -p "$(PROGSKA_SYSROOT_ENV)/include/$(PROGSKA_PY2_MULTIARCH)/python2.7"; \
+		cp -f "$(PROGSKA_PY2_ARCH_PYCONFIG)" \
+			"$(PROGSKA_SYSROOT_ENV)/include/$(PROGSKA_PY2_MULTIARCH)/python2.7/pyconfig.h"; \
+	fi; \
 	"$(PROGSKA_CC)" -std=gnu89 -shared -fPIC -O2 -w \
-		-I"$(PROGSKA_SYSROOT_ENV)/include" -I"$(PROGSKA_PY2_INC)" -I"$$src" \
+		-I"$(PROGSKA_SYSROOT_ENV)/include" $(PROGSKA_PY2_INCS) -I"$$src" \
 		"$$src/_progska.c" "$$src/progska.c" "$$src/th.c" "$$src/netc.c" \
 		-o "$$src/progska.so" -lpthread; \
 	make -C "$$src" clean >/dev/null; \

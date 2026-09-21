@@ -224,6 +224,11 @@ install_build_tools() {
 # mínimos para `import casperfpga` + PyYAML (config dos scripts de pipeline)
 MINIMAL_REQS=(future==0.16.0 ipython==5.3.0 pyyaml==5.4.1)
 
+# O requirements.txt do casperfpga não traz PyYAML, mas os scripts de pipeline
+# leem o device profile em YAML: sem ele o script de campo responde
+# "PyYAML indisponivel e o payload nao e JSON valido" (exit 2). Instalar sempre.
+PIPELINE_REQS=(pyyaml==5.4.1)
+
 install_deps() {
     local pip="${VENV_DIR}/bin/pip"
 
@@ -245,6 +250,11 @@ install_deps() {
         "$pip" install $PIP_OPTS "${MINIMAL_REQS[@]}" \
             || die "falha ao instalar dependências mínimas"
     fi
+
+    step "Instalando as dependências dos scripts de pipeline (PyYAML)"
+    "$pip" install $PIP_OPTS "${PIPELINE_REQS[@]}" \
+        || die "falha ao instalar as dependências dos scripts de pipeline"
+    ok "PyYAML $("$pip" show pyyaml 2>/dev/null | awk '/^Version:/ {print $2}')"
 }
 
 install_casperfpga() {
@@ -321,6 +331,7 @@ import katcp
 import numpy
 import tornado
 import odict
+import yaml
 print('    python        : %s' % sys.version.split()[0])
 print('    casperfpga    : %s' % casperfpga.__version__)
 print('    local         : %s' % casperfpga.__file__)
@@ -330,6 +341,7 @@ print('    katcp         : %s' % getattr(katcp, '__version__', 'ok'))
 print('    numpy         : %s' % numpy.__version__)
 print('    tornado       : %s' % tornado.version)
 print('    odict         : ok')
+print('    pyyaml        : %s' % yaml.__version__)
 PY
     ) || die "o import de casperfpga falhou"
     ok "biblioteca importada com sucesso (extensão C progska ok)"
