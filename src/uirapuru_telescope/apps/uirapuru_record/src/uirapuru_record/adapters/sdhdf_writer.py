@@ -237,6 +237,14 @@ class SdhdfRecordSink:
     ) -> None:
         self._output = Path(output_path)
         self._metadata_path = Path(metadata_path)
+        #: When the recording really began. The sink is built just before the
+        #: receiver opens, so this is the observation's start -- while the first
+        #: *flush* can be minutes later (``flush_seconds``). Stamping the start
+        #: at the flush moved ``UTC_START``, the derived ``INTEGRATION_TIME``
+        #: and the run's own dates by exactly that much: measured +302 s and
+        #: +303 s on the two 30-minute takes of 2026-09-21, which made a 1 s
+        #: integration read as 0,83 s in the product.
+        self._started_utc = _now_utc()
         self._nchannels = nchannels
         self._beams = beams
         self._bands = bands
@@ -530,7 +538,9 @@ class SdhdfRecordSink:
         observation = metadata.setdefault("observation", {})
         start = observation.get("UTC_START")
         if not isinstance(start, str) or start in ("", "None"):
-            start = _now_utc()
+            # the template does not name one, so the session start is the moment
+            # this sink was built -- not the moment the first flush happened
+            start = self._started_utc
         observation["UTC_START"] = start
         self._start = start
         if self._output.is_file():

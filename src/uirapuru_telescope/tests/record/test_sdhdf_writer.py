@@ -76,6 +76,42 @@ def test_sink_writes_valid_sdhdf_and_registers(
     assert [(item.ordinal, item.kind) for item in passes] == [(1, PassKind.SKY)]
 
 
+def test_sink_stamps_the_start_when_the_recording_began(
+    tmp_path: Path, metadata_file: Path
+) -> None:
+    """``UTC_START`` is the session start, not the first flush.
+
+    The first flush can be minutes after the recording began
+    (``flush_seconds``, 300 s by default), and stamping the start there moved
+    ``UTC_START`` -- and with it the derived ``INTEGRATION_TIME`` and the run's
+    own dates -- by exactly that much. Measured +302 s and +303 s on the two
+    30-minute takes of 2026-09-21, which is what made a 1 s integration read as
+    0,83 s in the product.
+    """
+    output = tmp_path / "obs.hdf"
+    before = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=16)
+    after = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    # the wait stands in for everything that happens between the recorder
+    # starting and its first flush: with the start taken at the flush, the stamp
+    # lands at the end of this wait instead of inside the window above
+    time.sleep(2.0)
+    sink.add_frame(0, 1000.0, np.linspace(0.0, 1.0, 16, dtype="<f4"))
+    sink.close()
+
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    header = np.asarray(document.find("metadata/primary_header").data)[0]
+    parameters = np.asarray(document.find("beam_0/band_0/metadata/observation_parameters").data)[0]
+    started = bytes(header["UTC_START"]).decode()
+    ended = bytes(header["UTC_END"]).decode()
+
+    stamp = datetime.fromisoformat(started)
+    assert before <= stamp <= after
+    assert datetime.fromisoformat(ended) >= stamp
+    # and the observation's own time agrees with the primary header
+    assert bytes(parameters["UTC"]).decode() == started
+
+
 def test_sink_closes_an_empty_session_as_aborted(
     tmp_path: Path,
     metadata_file: Path,
