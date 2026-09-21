@@ -15,6 +15,7 @@ lands here. This directory documents exactly what to drop and in what shape.
 | File | Content |
 | --- | --- |
 | `inaf_2026-09-21_20pkts.bin` | 20 datagrams straight off the 40GbE (board `10.10.20.101:10000` into `10.10.20.1:8512`), each stored as a `uint32` big-endian length followed by the datagram (`8288` B). |
+| `inaf_2026-09-21_itemlike_payload.bin` | 8 datagrams of the same stream whose payload happens to carry bytes that look like item pointers (`0x8004` among them). The receiver rejected every one of them while its pointer walk still ran past the payload boundary. |
 
 They are the evidence behind `uirapuru_acquire.receiver.spead_packets` and are
 read by `tests/acquire/test_spead_packets.py`. What they measured:
@@ -31,6 +32,18 @@ Because the declaration never completes, `spead2` drops every heap (or, with
 reachable). That is why the receiver parses the datagrams itself; see the module
 docstring of `spead_packets.py` and the amendment of
 [ADR-0010](../../../../../docs/adr/0010-spead-acquisition-path.md).
+
+The second capture is the evidence behind the **boundary rule** in
+`parse_packet`. The pointer list carries **11** items and `0x8004` is the
+**fourth** of them, so "walk until the pointer that fills the datagram" never
+stops where the payload begins: it reads the payload's own bytes as pointers. A
+payload word that looks like `0x8004` overwrote the payload length (the datagram
+was rejected, the heap lost a packet, and its frame came out with the upper half
+of the band zeroed), one that looks like `0x8003` sized a buffer by it (the
+`MemoryError` of `15e1baf`) and one that looks like `0x8001` moved the heap
+counter (the silent wedge of a take, `5cac676`). The walk now stops at
+`len(data) - payload_length`; measured after the fix, **301 of 301 datagrams
+accepted in 150 s** where the same listener had rejected 8 of 481 before.
 
 Still open, and what `inaf_capture.bin` would settle: the **byte order** inside
 each 32-bit word, and whether the payload is the raw memory image of

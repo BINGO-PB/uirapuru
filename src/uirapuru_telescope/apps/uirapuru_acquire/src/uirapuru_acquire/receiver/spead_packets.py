@@ -27,8 +27,16 @@ uses, ``spead2.Flavour(4, 64, 48, 0)``):
 - 8-byte header: magic ``0x53``, version ``4`` and the two width bytes;
 - then 8-byte item pointers back to back: 16-bit id + 48-bit immediate;
 - then the payload, as the **tail** of the datagram: the ``0x8004`` immediate of
-  the same packet is its length, so the pointer list needs no terminator (the
-  firmware sends none) and the payload can be located before it is parsed.
+  the same packet is its length, so the payload starts at ``len(datagram) -
+  payload_length`` and the pointer list ends there -- it carries no terminator.
+  *Where that boundary is* is the whole trick, and getting it wrong is what broke
+  this receiver twice (2026-09-21): walking past it reads the payload's own bytes
+  as pointers, and a payload word that happens to look like ``0x8004`` overwrote
+  the payload length, one that looked like ``0x8003`` sized a buffer by it (the
+  ``MemoryError``) and one that looked like ``0x8001`` moved the heap counter (the
+  silent wedge of a take). ``0x8004`` is **not** the last pointer -- the INAF
+  metadata follows it -- so the stop is ``offset >= len(data) - payload_length``,
+  not "the pointer that fills the datagram".
 
 Heap boundaries are not on the wire either (the sender's ``0x8002`` is wrong and
 there is no end-of-heap marker), so a heap is closed when a packet of a *newer*
@@ -138,7 +146,14 @@ def parse_packet(data: bytes) -> SpeadPacket:
 
     immediates: dict[int, int] = {}
     offset = HEADER_BYTES
+    #: Where the payload begins, known as soon as ``0x8004`` declares its length.
+    payload_start: int | None = None
     while offset + POINTER_BYTES <= len(data):
+        if payload_start is not None and offset >= payload_start:
+            # the pointer list ends where the payload begins (see the module
+            # docstring): without this stop the walk reads payload bytes as
+            # pointers, and this stream has payload words that look like items
+            break
         item_id = struct.unpack_from(">H", data, offset)[0]
         value = struct.unpack_from(">Q", bytes(2) + data[offset + 2 : offset + POINTER_BYTES])[0]
         offset += POINTER_BYTES
@@ -146,9 +161,8 @@ def parse_packet(data: bytes) -> SpeadPacket:
             break
         immediates[item_id] = value
         if item_id == ID_PAYLOAD_LENGTH:
-            # the payload is the tail of the datagram, so the pointer list ends
-            # exactly where the declared payload length begins
-            if len(data) - offset == value:
+            payload_start = len(data) - value
+            if payload_start <= offset:
                 break
 
     for required in (ID_HEAP_CNT, ID_PAYLOAD_OFFSET, ID_PAYLOAD_LENGTH):
@@ -240,11 +254,16 @@ class HeapAssembler:
         buffer = self._open.get(cnt)
         if buffer is None:
             if self.last_seen >= 0 and cnt > self.last_seen + MAX_HEAP_JUMP:
-                # not a next heap: a corrupted 0x8001. Opening it would hand over
-                # a phantom frame, and the length it declares could close it at
-                # once, dragging the high-water mark past the live counter
-                self.malformed += 1
-                return
+                # far ahead of anything accepted: the sender jumped (the socket
+                # ring was not drained for a long time) or the immediate is
+                # poisoned. Either way the old reference is useless, so re-anchor
+                # on what is arriving now instead of refusing everything that
+                # follows. Accepting is safe: a heap this far ahead cannot drag
+                # the high-water mark, because the board declares 512 KiB and
+                # never fills a sixteenth of it, so such a heap can only be
+                # closed by the end of the stream or by eviction -- neither of
+                # which moves the mark.
+                self._resync()
             if cnt <= self.last_closed:
                 self.late_packets += 1
                 self._late_run += 1

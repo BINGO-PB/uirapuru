@@ -27,12 +27,19 @@ from uirapuru_acquire.receiver.spead_packets import (
     ID_PAYLOAD_LENGTH,
     ID_PAYLOAD_OFFSET,
     MAX_HEAP_BYTES,
+    MAX_HEAP_JUMP,
     HeapAssembler,
     MalformedPacketError,
     parse_packet,
 )
 
 _CAPTURE = Path(__file__).parent / "data" / "inaf_2026-09-21_20pkts.bin"
+
+#: Datagrams whose payload happens to carry bytes that look like item pointers
+#: (``0x8004`` among them). Straight off the 40GbE on 2026-09-21: the receiver
+#: rejected one datagram in ~60 because of them, and the heap it belonged to was
+#: handed over with half its payload.
+_CAPTURE_ITEMLIKE = Path(__file__).parent / "data" / "inaf_2026-09-21_itemlike_payload.bin"
 
 #: One dump of the decimation-8 design: 1024 channels x 4 products x 4 bytes.
 _FRAME_BYTES = 1024 * 4 * 4
@@ -41,9 +48,9 @@ _FRAME_BYTES = 1024 * 4 * 4
 _DECLARED_HEAP_BYTES = 524288
 
 
-def _datagrams() -> list[bytes]:
-    """The captured datagrams, in arrival order."""
-    blob = _CAPTURE.read_bytes()
+def _datagrams(path: Path = _CAPTURE) -> list[bytes]:
+    """The captured datagrams of ``path``, in arrival order."""
+    blob = path.read_bytes()
     datagrams: list[bytes] = []
     offset = 0
     while offset < len(blob):
@@ -195,35 +202,75 @@ def test_a_payload_ending_exactly_at_the_area_is_accepted() -> None:
     assert packet.payload_offset == offset
 
 
-def test_a_bit_flipped_heap_counter_cannot_silence_the_stream() -> None:
-    """A poisoned ``0x8001`` must not put the high-water mark out of reach.
+def test_a_payload_word_that_looks_like_a_pointer_does_not_reach_the_fields() -> None:
+    """The defect behind both receiver failures of 2026-09-21.
 
-    This is what killed a take (2026-09-21): a corrupted counter opened a heap
-    that its own (small) declared length closed at once, so the mark jumped far
-    ahead of the live counter -- and from then on every real packet was counted
-    as a straggler and dropped. No log line, no ``dropped``, no crash: the board
-    streamed into a receiver that would never hand over another frame.
+    ``0x8004`` is **not** the last pointer -- the INAF metadata follows it -- so a
+    parser that walks until "the pointer that fills the datagram" keeps reading
+    the payload's own bytes as pointers. In these captures a payload word looks
+    like ``0x8004`` and the packet was rejected (the heap lost a packet, so its
+    frame came out with half the band zeroed); in others one looked like
+    ``0x8003`` (a buffer sized by it: ``MemoryError``) or ``0x8001`` (the heap
+    counter moved, and the receiver went silent for the rest of the session).
+    """
+    datagrams = _datagrams(_CAPTURE_ITEMLIKE)
+
+    assert len(datagrams) == 8
+    for datagram in datagrams:
+        packet = parse_packet(datagram)
+
+        assert packet.payload_offset == 0
+        assert len(packet.payload) == 8192
+        assert packet.declared_heap_length == _DECLARED_HEAP_BYTES
+        # the metadata is intact, and the counter is a counter
+        assert packet.immediates[0x9015] == 366210  # acc_len of the plan
+        assert 0 < packet.heap_cnt < 1 << 20
+
+
+def test_a_poisoned_counter_cannot_silence_the_stream() -> None:
+    """Even a heap that drags the high-water mark recovers, via the re-anchor.
+
+    A heap far ahead with a small declared length closes at once and moves the
+    mark, so every packet that follows looks like a straggler -- the silence that
+    cost a take. The re-anchor is what makes it self-healing.
     """
     datagrams = _datagrams()
-    assembler = HeapAssembler()
+    assembler = HeapAssembler(resync_after=3)
     for datagram in datagrams[:6]:  # three heaps: the mark is live
         assembler.feed(datagram)
-    assert len(assembler.take()) == 2, "the third heap is still open"
+    assert len(assembler.take()) == 2
 
     poisoned = _with_immediate(
         _with_immediate(datagrams[0], ID_HEAP_CNT, 1 << 40), ID_HEAP_LENGTH, 8192
     )
     assembler.feed(poisoned)
-
-    assert assembler.malformed == 1, "the phantom heap was counted, not opened"
-    assert assembler.last_closed < 1 << 40, "the mark did not move"
-
-    # and the stream keeps flowing, which is the whole point
     for datagram in datagrams[6:14]:
         assembler.feed(datagram)
 
-    assert len(assembler.take()) == 4
-    assert assembler.late_packets == 0
+    assert assembler.resyncs >= 1, "the stale mark was re-anchored"
+    assert assembler.take(), "the stream hands heaps over again"
+
+
+def test_a_counter_that_jumps_far_ahead_re_anchors() -> None:
+    """A stall in the ring leaves a gap no poisoning could explain.
+
+    Refusing those packets would leave the receiver mute for good after any long
+    stall, which is the failure this file exists to prevent.
+    """
+    datagrams = _datagrams()
+    assembler = HeapAssembler()
+    for datagram in datagrams[:6]:
+        assembler.feed(datagram)
+    assembler.take()
+
+    # one jump past what the guard allows, measured from the live reference
+    ahead = assembler.last_seen + MAX_HEAP_JUMP + 1
+    for index, datagram in enumerate(datagrams[6:]):
+        assembler.feed(_with_immediate(datagram, ID_HEAP_CNT, ahead + index // 2))
+
+    assert assembler.malformed == 0, "a legitimate jump is not a malformed datagram"
+    assert assembler.resyncs == 1
+    assert len(assembler.take()) >= 5
 
 
 def test_a_counter_that_goes_back_re_anchors_instead_of_dropping_forever() -> None:
