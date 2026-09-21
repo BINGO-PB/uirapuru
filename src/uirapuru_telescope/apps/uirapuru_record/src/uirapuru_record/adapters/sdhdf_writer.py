@@ -2,7 +2,8 @@
 
 SDHDF sink: accumulates the received spectra and writes an SDHDF file (via
 ``bingo_sdhdf``) with the waterfall payload. The acquisition cycle is
-**chunked** — every ``flush_interval`` frames the waterfall is persisted and a
+**chunked** — every ``flush_interval`` frames or ``flush_seconds`` seconds the
+waterfall is persisted and a
 ``metadata/history`` line is appended recording the flush. On close the
 remaining frames are flushed, ``UTC_END`` is auto-populated, and — when a
 registrar is provided — the run, its pass and its product are recorded in the
@@ -18,6 +19,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import socket
+import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -180,6 +182,7 @@ class SdhdfRecordSink:
         source: SourceKind | None = None,
         stream_transport: StreamTransport | None = None,
         flush_interval: int | None = None,
+        flush_seconds: float | None = None,
         compression: str | None = None,
         log=None,
     ) -> None:
@@ -197,6 +200,8 @@ class SdhdfRecordSink:
         self._data_path = _CALIBRATOR_DATA_PATH if self._calibration else _ASTRONOMY_DATA_PATH
         self._freq_path = _CALIBRATOR_FREQ_PATH if self._calibration else _ASTRONOMY_FREQ_PATH
         self._flush_interval = flush_interval
+        self._flush_seconds = flush_seconds
+        self._last_flush: float | None = None
         self._compression = compression
         self._log = log
         self._frames: list[tuple[int, float, np.ndarray]] = []
@@ -208,11 +213,26 @@ class SdhdfRecordSink:
 
     def add_frame(self, acc_n: int, timestamp: float, spectrum: np.ndarray) -> None:
         self._frames.append((acc_n, timestamp, np.asarray(spectrum, dtype="<f4")))
-        if (
-            self._flush_interval
-            and (len(self._frames) - self._flushed_count) >= self._flush_interval
-        ):
+        if self._flush_due():
             self.flush()
+
+    def _flush_due(self) -> bool:
+        """True when the pending frames reached either of the flush triggers.
+
+        The frame count is exact but rate-dependent -- a board delivering one
+        heap per second would take hours to reach it -- while the time trigger
+        bounds what an unattended session can lose. Both are off when unset.
+        """
+        pending = len(self._frames) - self._flushed_count
+        if self._flush_interval and pending >= self._flush_interval:
+            return True
+        if self._flush_seconds is None:
+            return False
+        now = time.monotonic()
+        if self._last_flush is None:
+            self._last_flush = now
+            return False
+        return (now - self._last_flush) >= self._flush_seconds
 
     def frame_count(self) -> int:
         return len(self._frames)
@@ -235,6 +255,7 @@ class SdhdfRecordSink:
         )
         sdhdf_factory.write_sdhdf(document, self._output)
         self._flushed_count = len(self._frames)
+        self._last_flush = time.monotonic()
         if self._log is not None:
             self._log.info("flushed chunk %d (%d frames)", self._chunks, len(self._frames))
 

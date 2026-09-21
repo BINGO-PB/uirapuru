@@ -61,6 +61,7 @@ DEFAULTS = {
         "transport": "udp",
         "unix_socket": "",
         "flush_interval": None,
+        "flush_seconds": 300.0,
         "compression": None,
         "log_dir": "/var/log/uirapuru",
     },
@@ -97,6 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--flush-interval",
         type=int,
         help="Flush + record a history line every N frames",
+    )
+    parser.add_argument(
+        "--flush-seconds",
+        type=float,
+        help="Flush + record a history line every N seconds (default 300)",
     )
     parser.add_argument("--compression", help="SDHDF data filter, e.g. gzip")
     parser.add_argument("--output", required=True, help="Output SDHDF file path")
@@ -190,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         "transport",
         "unix_socket",
         "flush_interval",
+        "flush_seconds",
         "compression",
         "log_dir",
     ):
@@ -242,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         source=SourceKind(str(cfg["source"])) if cfg.get("source") else None,
         stream_transport=StreamTransport(str(cfg.get("transport") or "udp")),
         flush_interval=int(cfg["flush_interval"]) if cfg.get("flush_interval") else None,
+        flush_seconds=float(cfg["flush_seconds"]) if cfg.get("flush_seconds") else None,
         compression=str(cfg["compression"]) if cfg.get("compression") else None,
         log=log,
     )

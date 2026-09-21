@@ -10,6 +10,7 @@ the run, its pass and the hashed product in the telescope catalog.
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -143,6 +144,30 @@ def test_integration_time_follows_the_session_clock(tmp_path: Path, metadata_fil
     document = sdhdf_factory.read_sdhdf(output, lazy=False)
     observed = np.asarray(document.find("beam_0/band_0/metadata/observation_parameters").data)[0]
     assert float(observed["INTEGRATION_TIME"]) == pytest.approx(2.0, abs=0.3)
+
+
+def test_sink_checkpoints_on_a_time_interval(tmp_path: Path, metadata_file: Path) -> None:
+    """A long session checkpoints: the file exists before the session ends.
+
+    Without a time trigger the sink holds every frame until ``close`` -- an
+    unattended two-hour session would have nothing on disk to lose, or to
+    recover.
+    """
+    output = tmp_path / "obs.hdf"
+    sink = SdhdfRecordSink(output, metadata_file, nchannels=64, flush_seconds=0.05)
+    sink.add_frame(0, 1.0, np.ones(64, dtype="<f4"))
+    assert not output.is_file()  # nothing to flush yet
+    time.sleep(0.08)
+    sink.add_frame(1, 2.0, np.ones(64, dtype="<f4"))
+    assert output.is_file()  # the interval elapsed: it dumped
+    assert sink.chunk_count() == 1
+    result = sink.close()
+    assert result.valid is True
+    assert sink.chunk_count() == 1  # nothing was left to flush
+    # and the runtime facts are written even without a final flush
+    document = sdhdf_factory.read_sdhdf(output, lazy=False)
+    header = np.asarray(document.find("metadata/primary_header").data)[0]
+    assert header["UTC_END"].decode() != "None"
 
 
 def test_frequency_axis_is_the_design_grid(tmp_path: Path, metadata_file: Path) -> None:
