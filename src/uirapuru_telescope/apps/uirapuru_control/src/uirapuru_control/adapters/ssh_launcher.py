@@ -51,7 +51,7 @@ class SshLauncher:
         identity_file: str = "",
         remote_repo: str | Path = "",
         remote_python: str = "python3",
-        acquire_python: str = "python3",
+        acquire_python: str | None = None,
         record_python: str = "python3",
         connect_timeout_s: float = 10.0,
         simulate: bool = True,
@@ -63,7 +63,9 @@ class SshLauncher:
         self._identity_file = identity_file
         self._remote_repo = Path(remote_repo) if remote_repo else None
         self._remote_python = remote_python
-        self._acquire_python = acquire_python
+        # the interpreter of the *board* child: the field venv for a real run,
+        # and the remote's own Python 3 for a simulated one
+        self._acquire_python = acquire_python or "python3"
         self._record_python = record_python
         self._timeout_s = connect_timeout_s
         self._simulate = simulate

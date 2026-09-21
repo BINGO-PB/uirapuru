@@ -63,3 +63,27 @@ def test_control_stack_uses_the_same_controller_choice() -> None:
         build_control_stack(settings, simulate=False).scheduler._controller,
         FieldSkarabController,
     )
+
+
+def test_the_plan_field_interpreter_drives_the_board_child() -> None:
+    """``[skarab] python`` (the py2.7 venv with casperfpga) drives the board.
+
+    The launcher's own default is a guess; the plan names the interpreter that
+    has ``casperfpga``. With the wrong one the control child dies with
+    ``ModuleNotFoundError`` and the session only records because the board
+    happened to be configured already (ADR-0012, the rehearsal of 2026-09-21).
+    """
+    settings = parse_observation_plan(
+        {
+            "launcher": {"kind": "local"},
+            "skarab": {"python": "/opt/field/venv/bin/python"},
+        }
+    ).settings()
+
+    field = build_control_stack(settings, simulate=False).scheduler._launcher
+    assert field._acquire_python == "/opt/field/venv/bin/python"  # type: ignore[attr-defined]
+
+    # a simulated run drives the fake controller, which is Python 3 code: it
+    # keeps the orchestrator's own interpreter instead of the field venv
+    simulated = build_control_stack(settings, simulate=True).scheduler._launcher
+    assert simulated._acquire_python is None  # type: ignore[attr-defined]

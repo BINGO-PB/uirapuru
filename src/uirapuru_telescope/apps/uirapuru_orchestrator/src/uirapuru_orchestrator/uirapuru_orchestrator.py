@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import signal
+import subprocess
 import sys
 import threading
 
@@ -31,6 +32,29 @@ from uirapuru_orchestrator.orchestrator import Orchestrator
 _CONTROL_MODULE = "uirapuru_acquire.skarab.uirapuru_skarab_control"
 _ACQUIRE_MODULE = "uirapuru_acquire.uirapuru_acquire"
 _RECORD_MODULE = "uirapuru_record.uirapuru_record"
+
+#: module the control child needs to reach the board: it is what makes the
+#: interpreter a *choice* (casperfpga lives in the field Python 2.7 venv)
+_BOARD_MODULE = "casperfpga"
+
+
+def interpreter_can_import(python: str, module: str = _BOARD_MODULE) -> bool:
+    """True when ``python -c 'import module'`` succeeds.
+
+    The receiver and the recorder are Python 3, the SKARAB layer is Python 2.7:
+    the interpreter that drives the board has to be named, and a wrong one used
+    to surface as ``ModuleNotFoundError'' from inside the child, after the chain
+    had already started. This is the cheap check that turns that into a sentence.
+    """
+    try:
+        result = subprocess.run(
+            [python, "-c", f"import {module}"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -107,7 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--acquire-python",
         default=sys.executable,
-        help="Python interpreter for the SKARAB control app (e.g. conda py2.7)",
+        help=(
+            "Interpreter for the SKARAB control app (the child that talks to the "
+            "board): the field Python 2.7 venv with casperfpga. Checked before "
+            "the chain starts when the run is not simulated"
+        ),
     )
     parser.add_argument(
         "--record-python",
@@ -158,6 +186,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    # a simulated board is the fake controller: it needs no casperfpga. A real
+    # one does, and the interpreter that has it is a fact of the machine -- so
+    # it is checked here, before anything starts, instead of letting the control
+    # child die with an ImportError while the recorder waits for a stream.
+    if not args.simulate and not interpreter_can_import(args.acquire_python):
+        print(
+            f"{args.acquire_python} cannot import {_BOARD_MODULE}: the control child "
+            "that drives the board needs the field interpreter (`[skarab] python` "
+            "in the plan, the Python 2.7 venv with casperfpga) -- pass it with "
+            "--acquire-python, or run with --simulate against the fake board",
+            file=sys.stderr,
+        )
+        return 1
 
     record_cmd = [
         args.record_python,

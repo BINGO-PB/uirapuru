@@ -14,6 +14,8 @@ These tests pin the flags that have to survive both hops.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from uirapuru_orchestrator import uirapuru_orchestrator as cli
@@ -52,8 +54,12 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> _Captured:
 
 
 def _argv(*extra: str) -> list[str]:
-    """The minimum command line, plus ``extra`` arguments."""
-    return ["--output", "/tmp/o.hdf", "--metadata", "/tmp/o.metadata.json", *extra]
+    """The minimum command line, plus ``extra`` arguments.
+
+    ``--simulate``: these tests are about the argv the chain receives, and a
+    simulated run is the one that does not need a board interpreter.
+    """
+    return ["--output", "/tmp/o.hdf", "--metadata", "/tmp/o.metadata.json", "--simulate", *extra]
 
 
 def _value(argv: list[str], flag: str) -> str | None:
@@ -96,3 +102,57 @@ def test_without_a_backend_the_flag_is_not_sent(captured: _Captured) -> None:
 
     assert "--backend" not in captured.record
     assert "--mode" not in captured.record
+
+
+def test_a_board_interpreter_without_casperfpga_stops_the_chain(captured: _Captured) -> None:
+    """The wrong interpreter is a decision, not a traceback inside a child.
+
+    A real run needs the field Python 2.7 venv: without it the control child dies
+    with ``ModuleNotFoundError: No module named 'casperfpga'`` while the recorder
+    waits for a stream that never comes. The check runs before anything starts.
+    """
+    argv = [
+        "--output",
+        "/tmp/o.hdf",
+        "--metadata",
+        "/tmp/o.metadata.json",
+        "--acquire-python",
+        "python-does-not-exist-anywhere",
+    ]
+
+    code = cli.main(argv)
+
+    assert code == 1
+    assert captured.record == [], "the chain was started with a broken interpreter"
+
+
+def test_a_simulated_run_does_not_need_the_board_interpreter(captured: _Captured) -> None:
+    """The fake board is Python 3 code: nothing to import there."""
+    code = cli.main(
+        [
+            "--output",
+            "/tmp/o.hdf",
+            "--metadata",
+            "/tmp/o.metadata.json",
+            "--simulate",
+            "--acquire-python",
+            "python-does-not-exist-anywhere",
+        ]
+    )
+
+    assert code == 0
+    assert captured.control, "the simulated chain was not started"
+
+
+def test_the_field_interpreter_reaches_the_control_child(captured: _Captured) -> None:
+    """``--acquire-python`` is the interpreter of the board child, and only it."""
+    cli.main(_argv("--acquire-python", "py2.7-field"))
+
+    assert captured.control[0] == "py2.7-field"
+    assert captured.record[0] == sys.executable
+
+
+def test_interpreter_probe_answers_for_a_real_interpreter() -> None:
+    assert cli.interpreter_can_import(sys.executable, "json")
+    assert not cli.interpreter_can_import(sys.executable, "no_such_module_here")
+    assert not cli.interpreter_can_import("python-does-not-exist-anywhere")

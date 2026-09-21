@@ -96,6 +96,17 @@ def build_control_stack(
     state_store = JsonStateStore(settings.control.state_path)
     log = build_logger("uirapuru_control", log_dir=settings.control.log_dir)
 
+    # The board is driven by the *field* interpreter, the one the plan names in
+    # `[skarab] python` (the py2.7 venv with casperfpga and progska). The
+    # launcher's own default is only a fallback for a plan that does not name
+    # one: with the wrong interpreter the control child dies with
+    # `ModuleNotFoundError: No module named 'casperfpga'` and the session records
+    # nothing but a board that happened to be already running. A simulated run
+    # drives the fake controller -- Python 3 code -- so it keeps the default.
+    acquire_python = None
+    if not simulate:
+        acquire_python = settings.skarab.python or launcher_cfg.acquire_python
+
     if launcher_cfg.kind == "ssh":
         launcher: ProcessLauncherPort = SshLauncher(
             host=launcher_cfg.host,
@@ -103,16 +114,18 @@ def build_control_stack(
             identity_file=launcher_cfg.identity_file,
             remote_repo=launcher_cfg.remote_repo,
             remote_python=launcher_cfg.record_python,
-            acquire_python=launcher_cfg.acquire_python,
+            acquire_python=acquire_python,
             record_python=launcher_cfg.record_python,
             connect_timeout_s=launcher_cfg.connect_timeout_s,
             simulate=simulate,
         )
     else:
         # local: run the orchestrator with the same interpreter as this app so
-        # the subprocesses resolve the installed bingo_sdhdf/uirapuru deps
+        # the subprocesses resolve the installed bingo_sdhdf/uirapuru deps; the
+        # board side of the chain still gets the field interpreter
         launcher = OrchestratorLocalLauncher(
             python=sys.executable,
+            acquire_python=acquire_python,
             db_url=db_url,
             simulate=simulate,
             logger=log,
