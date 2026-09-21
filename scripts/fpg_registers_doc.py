@@ -467,7 +467,7 @@ def analyze_python_script(path, symbols=None):
         source = fh.read().decode("utf-8", "replace")
 
     analysis = collections.OrderedDict()
-    analysis["path"] = path
+    analysis["path"] = _repo_relative(path)
     analysis["variables"] = collections.OrderedDict()
     analysis["registers_used"] = collections.OrderedDict()
     analysis["dynamic_register_access"] = 0
@@ -588,6 +588,24 @@ def _normalize(name):
     return name.replace("/", "_")
 
 
+def _repo_relative(path):
+    """
+    Caminho do arquivo relativo a raiz do repositorio, quando esta dentro dela.
+
+    O YAML gerado acompanha o repositorio (``pipelines/yaml/``), mas o caminho do
+    ``.fpg`` saia absoluto da maquina que o gerou -- e o catalogo registra esse
+    caminho, entao o bitstream "desaparecia" em qualquer outro checkout (foi o
+    ``missing`` que o ``catalog verify`` acusou na maquina de aquisicao, com o
+    design registrado na estacao de trabalho). Relativo a raiz, o mesmo commit
+    serve nas duas maquinas.
+    """
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    absolute = os.path.abspath(path)
+    if absolute == root or absolute.startswith(root + os.sep):
+        return absolute[len(root) + 1 :].replace(os.sep, "/")
+    return path
+
+
 def _file_hashes(path):
     """md5/sha256/tamanho do .fpg (o manual de intervenção exige o hash do arquivo)."""
     import hashlib
@@ -605,7 +623,7 @@ def _file_hashes(path):
             sha256.update(chunk)
     return collections.OrderedDict(
         [
-            ("path", path),
+            ("path", _repo_relative(path)),
             ("size_bytes", size),
             ("md5", md5.hexdigest()),
             ("sha256", sha256.hexdigest()),
