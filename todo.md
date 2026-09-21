@@ -199,4 +199,10 @@ help
       mezanino ADC (responde só no slot 3 com FW 1.3, e o design declara `mez=1`/exige FW 2.3):
       sem ADC configurado o `acc_cnt` não anda e não sai pacote SPEAD. Falta subir o ambiente
       Python 3.12 na bingo-02 (`uv sync`), descomentar o `[launcher]` do plano e rodar sem `--simulate`
-- [ ] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
+- [x] COnstrução de notebook 00_observation.ipynb indicando como fazer a configuração, rodar, verificar funcionamento e propriedades da skarab, permitindo visualização dos dados no final e registros do banco
+      → `src/uirapuru_telescope/notebooks/00_observation.ipynb`: o plano e o device profile, o
+      pré-voo (`stats`, `acquire --dry-run`) e as propriedades da SKARAB, a execução
+      (`skarab session`), a validação/estrutura/metadados do SDHDF, waterfall + espectro médio
+      + potência total e as consultas ao catálogo (run, pass, produto, modo e artefatos).
+      Validado de ponta a ponta com o run simulado; versionado **sem outputs**, porque o log da
+      cadeia ecoa a DSN do banco

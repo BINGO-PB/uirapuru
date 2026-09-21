@@ -137,7 +137,11 @@ script de controle e o perfil de execução.
 - **Um nome de run é de uma execução só.** Repetir a sessão com o mesmo
   `[session] name` falha com `RunAlreadyClosedError` (`run 'first_run' is
   closed`): o run fechado não aceita mais dados, por desenho — o arquivo e o run
-  têm o mesmo nome, então uma nova observação usa outro nome de sessão.
+  têm o mesmo nome, então uma nova observação usa outro nome de sessão. Como o
+  caminho do SDHDF é determinístico (`<output_dir>/<sessão>.hdf`), a segunda
+  execução **reescreve** o arquivo cujo hash o catálogo travou: o registro não
+  muda e `catalog verify` passa a acusar `mismatch` entre o hash gravado e o
+  arquivo em disco (é o que a checagem existe para pegar).
 - **`profile_dir` aponta para esta pasta.** O lado da placa lê o perfil por
   `<launcher.profile_dir>/<device_profile>.config.yaml`; com `kind = "local"` o
   diretório é `observations/first_run`, ou seja, exatamente o perfil congelado
