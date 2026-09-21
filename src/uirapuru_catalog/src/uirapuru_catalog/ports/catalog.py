@@ -393,12 +393,21 @@ class CatalogPort(Protocol):
         status: RunStatus = RunStatus.COMPLETED,
         calibration_mode: str | None = None,
         force: bool = False,
+        leave_open: bool = False,
     ) -> RunInfo:
         """Close ``name`` and register its products.
 
         The products are *merged* into the recorded ones (never dropped), and
         the run cache columns (``sdhdf_path``/``sdhdf_sha256``/
         ``sdhdf_size_bytes``) follow the ``sdhdf`` product when one is passed.
+
+        ``leave_open`` records the products and the file hash but leaves the run
+        **running**: the session of one part of an observation stops and another
+        part is still to come -- a ``hot``/``cold`` calibration taken after
+        manual work on the receiver. A run that claims ``completed`` in between
+        is the same lie as one that claims it with an empty file, and the open
+        run is also what tells the next session that the file is *resumed*, not
+        overwritten.
         """
         ...
 

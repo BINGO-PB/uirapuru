@@ -151,6 +151,53 @@ def test_close_registers_products_and_fills_the_cache(
     assert products[0].sdhdf_class == "astronomy_data"
 
 
+def test_leave_open_registers_the_file_and_keeps_the_run_running(
+    catalog: SqlCatalog,
+    open_run: Callable[..., int],
+    make_file: Callable[..., tuple[Path, str]],
+) -> None:
+    """One part of an observation stops without the run claiming an outcome.
+
+    The file and its hash are evidence the moment they exist, so they are
+    recorded; the *outcome* is not, because another part is still to come (a
+    calibration taken after manual work on the receiver). The run left open is
+    also what tells the next session that this file is resumed, not overwritten
+    -- and what lets it append a pass without forcing anything.
+    """
+    open_run("first_light")
+    path, digest = make_file("first_light.hdf", b"sky-part")
+
+    run = catalog.close_run(
+        name="first_light",
+        utc_end=CLOSE,
+        products=[_sdhdf_draft(path, digest)],
+        leave_open=True,
+    )
+
+    assert run.status is RunStatus.RUNNING
+    assert run.utc_end is None
+    assert run.t_exptime is None
+    assert run.sdhdf_sha256 == digest
+    assert len(catalog.list_products(run_name="first_light")) == 1
+
+    # the next part appends its pass without having to force anything
+    catalog.add_pass(
+        run_name="first_light",
+        draft=PassDraft(ordinal=1, name="hot", kind=PassKind.HOT, calibration_mode="ON"),
+    )
+    assert [item.kind for item in catalog.list_passes(run_name="first_light")] == [PassKind.HOT]
+
+    # and the session that finishes the observation closes it for real
+    closed = catalog.close_run(
+        name="first_light",
+        utc_end=datetime(2026, 9, 20, 11, 0, tzinfo=UTC),
+        products=[],
+    )
+
+    assert closed.status is RunStatus.COMPLETED
+    assert closed.utc_end is not None
+
+
 def test_closed_run_is_delivered_data(
     catalog: SqlCatalog,
     open_run: Callable[..., int],

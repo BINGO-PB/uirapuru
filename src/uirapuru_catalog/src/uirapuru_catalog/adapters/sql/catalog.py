@@ -1243,23 +1243,37 @@ class SqlCatalog:
         status: RunStatus = RunStatus.COMPLETED,
         calibration_mode: str | None = None,
         force: bool = False,
+        leave_open: bool = False,
     ) -> RunInfo:
-        """Close ``name`` and register (merging) its products."""
+        """Close ``name`` and register (merging) its products.
+
+        ``leave_open`` registers the products (and the file hash) and leaves the
+        run open instead: the session of one part of an observation stops while
+        another part is still to come, and the run has to say so rather than
+        claim an outcome it does not have yet.
+        """
         closed_at = _as_utc(utc_end)
         assert closed_at is not None
         with Session(self._engine) as session:
             run = _run_row_or_raise(session, name)
-            if run.utc_end is not None and not force:
+            if run.utc_end is not None and not force and not leave_open:
                 raise RunAlreadyClosedError(
                     f"run {name!r} is already closed; re-register it explicitly (force)"
                 )
-            run.utc_end = closed_at
-            run.status = str(status)
-            if calibration_mode is not None:
-                run.calibration_mode = calibration_mode
-            started = _as_utc(run.utc_start)
-            if started is not None:
-                run.t_exptime = (closed_at - started).total_seconds()
+            if leave_open:
+                # not finished: the run keeps running, and the end it does not
+                # have yet is cleared so nothing downstream reads a stale one
+                run.status = str(RunStatus.RUNNING)
+                run.utc_end = None
+                run.t_exptime = None
+            else:
+                run.utc_end = closed_at
+                run.status = str(status)
+                if calibration_mode is not None:
+                    run.calibration_mode = calibration_mode
+                started = _as_utc(run.utc_start)
+                if started is not None:
+                    run.t_exptime = (closed_at - started).total_seconds()
             recorded = _register_products(session, run, products)
             for product in recorded:
                 _sync_sdhdf_cache(run, product)
