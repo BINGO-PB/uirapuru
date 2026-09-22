@@ -5,10 +5,11 @@
 > conforme convenção do repositório (`AGENTS.md`).
 >
 > Status: **estrutura implantada e verificada, e as observações reais correram por
-> este caminho** (§3.2 e §3.3). Das pendências deste plano, três já fecharam
-> (§5.1, §5.2 e §5.5); o que resta está em "Pendências", com os pontos de decisão
-> que precisam do autor. O §4.8 registra o defeito que a primeira tentativa de
-> janela longa expôs, e o §5.7 o que ele deixou em aberto.
+> este caminho** (§3.2, §3.3 e a janela de 3 h de §3.4). Das pendências deste
+> plano, três já fecharam (§5.1, §5.2 e §5.5); o que resta está em "Pendências",
+> com os pontos de decisão que precisam do autor. O §4.8 registra o defeito que a
+> primeira tentativa de janela longa expôs, e os §5.7 e §5.8 o que ele deixou em
+> aberto.
 
 ## 1. Por que a bingo-02
 
@@ -177,6 +178,42 @@ ADR-0012 e **nenhuma delas regressão**:
 Reproduzir exige a DSN exportada **antes** de abrir o kernel (o notebook não
 herda o que for exportado depois) — é o §4.5; as pendências que ainda cercam a
 janela estão em §5.
+
+### 3.4 A janela de 3 horas (2026-09-21/22, 10 793 integracoes)
+
+Terceira tentativa da mesma tomada longa, depois de dois defeitos do receptor
+serem encontrados e corrigidos (§4.8 e o commit `592d515` que achou a causa
+comum): `gnss_3h` morreu em 56 s e `gnss_3h_b` em ~9 min, ambos registrados no
+catálogo e em disco como aconteceram.
+
+| Medida | Valor |
+|---|---|
+| Janela | 23:20:29 → 02:20:36 UTC (`duration_s = 10800`; 3h00m07s) |
+| Receptor | **10 793 quadros**, `dropped = 0` e **`malformed = 0`, `late = 0`, `resyncs = 0`** na janela inteira |
+| SDHDF | `gnss_3h_c.hdf`, **177 028 508 B**, `SDHDF valid: True (0 issues)` |
+| `astronomy_data` | `(10793, 4, 1024, 1)` `float32`, os quatro produtos no `PRODUCT_TYPE` |
+| Eixo de frequência | 933,0 – 1307,0 MHz · 1024 canais · 366,2 kHz por canal |
+| Flushes | 36 chunks de 300 s; o primeiro com 301 quadros, em 23:25:37 |
+| `UTC_START` | **23:20:35** — o começo real, não o primeiro flush |
+| `INTEGRATION_TIME` | **1,000463 s** (com a marca atrasada saía 0,832 s) |
+| Contagens | `xx` mediana 1,235e9 · `yy` 9,29e8 · `re_xy` −1,45e6 · `im_xy` mediana −1,3e4 |
+| Quadros truncados | **0 de 10 793** com metade da banda zerada (eram ~8% antes do `592d515`) |
+| Saturação | 120 amostras de 11 052 032 em `xx` (0,001%), em 118 quadros; `yy` nenhuma |
+
+Três leituras que esta janela fecha, cada uma contra um defeito medido:
+
+- **nenhum quadro truncado**: a perda de ~8% era o parser lendo os bytes do
+  payload como pointers (`592d515`) — não a placa, cujo stream está são;
+- **`UTC_START` no começo**: o carimbo do primeiro flush atrasava a referência de
+  tempo em ~300 s (`2dfdd73`), e com ela o `UTC_END` e o `INTEGRATION_TIME`;
+- **zero anomalias de stream** nas três horas, contra 13–18 `malformed` nos
+  primeiros 90 s da tomada anterior.
+
+Uma diferença que a janela expôs e que precisa de interpretação do autor: as
+contagens são ~88x as da série de 30 min de §3.3 (`xx` mediana 1,235e9 contra uma
+média de 1,395e7). Mesmo `acc_len`, mesmo DDC e mesma integração de 1 s — o que
+mudou foi o nível de entrada, não a cadeia. Não há saturação, mas vale registrar o
+que mudou na entrada entre as duas tomadas.
 
 ## 4. Aprendizados que custaram tempo
 
@@ -422,8 +459,8 @@ O que fechou o caso, em 2026-09-21:
    existente — só `register_register_map` e `register_config_profile` o faziam.
    Agora as quatro atualizam, com teste para as duas que faltavam;
 3. `import design` + `verify` → **`missing=1, ok=47`** (antes: `missing=33,
-   ok=15`); depois da segunda série de 30 min e da retomada da janela de 3 h, a
-   mesma verificação dá **`missing=1, ok=53`**.
+   ok=15`); depois das tomadas seguintes o mesmo comando dá **`missing=1,
+   ok=71`** — a janela de 3 h de §3.4 acrescentou o run, o pass e o produto dela.
 
 O único `missing` que resta é o produto `first_run.hdf`, registrado na
 bingo-01: o arquivo daquele produto **não está nesta árvore**, e o

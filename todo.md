@@ -22,6 +22,13 @@ Legenda: `[x]` concluído · `[~]` parcial · `[ ]` pendente · 🐞 defeito con
 
 ## Concluído
 
+- [x] **Janela de 3 h completa (2026-09-21/22)**: `gnss_3h_c`, **10 793 integrações** em
+      3h00m07s com `dropped=0 malformed=0 late=0 resyncs=0`, SDHDF válido (177 MB,
+      `(10793, 4, 1024, 1)`), `UTC_START` no começo real e `INTEGRATION_TIME` de 1,000 s.
+      As duas tentativas anteriores morreram (56 s e ~9 min) e ficaram registradas como
+      aconteceram. Evidência completa em
+      [`docs/plans/bingo02-field-deployment.md`](docs/plans/bingo02-field-deployment.md) §3.4
+
 - [x] Clonar os repositórios Peralex em `repositories/` e criar o venv python2.7 com o
       casperfpga do repositório local → `make repositories`, `make skarab_py27_venv`
       (`venvs/casperfpga27`, casperfpga `0.1.dev952+main.68a0995`)
@@ -163,7 +170,11 @@ registers:
       linha periódica do receptor não o imprimia), então um stream doente não se distinguia
       de um sadio: ambos agora mostram `malformed=`. Medido depois, na placa: **2
       malformados no início** (logo após o `cnt_rst` do `acquire`), nenhum depois, com
-      `dropped=0` e 1 quadro/s
+      `dropped=0` e 1 quadro/s. **Causa raiz (commit `592d515`)**: este defeito, o do
+      travamento silencioso e a perda de ~8% dos pacotes eram **um só** bug — `0x8004` é
+      o *quarto* de 11 item pointers, então a caminhada da lista lia os **bytes do
+      payload** como immediates. Agora ela para em `len(data) - payload_length`; medido
+      depois: **301/301 datagramas aceitos** onde antes 8 de 481 eram recusados
 - [ ] 🐞 Uma aquisição que **crasha reinicia e reescreve o próprio produto**: a política de
       reinício do orquestrador (3 tentativas) reabre e re-fecha o run a cada tentativa, e cada
       ciclo reescreve o SDHDF e registra o produto de novo. Observado em 2026-09-21 junto com

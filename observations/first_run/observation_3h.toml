@@ -1,0 +1,213 @@
+# Unified observation configuration: the SINGLE SOURCE OF TRUTH of a session.
+# Parsed by uirapuru_control.domain.plan.load_observation_plan.
+#
+# `first_run` is the MVP of the telescope stack: one observation end to end --
+# the board configured through the field contract, the SPEAD stream received,
+# the SDHDF written and the run plus its products registered in the telescope
+# catalog. The runbook is in README.md next to this file.
+#
+# This file is the **3-hour cast**: same hardware, same device profile and the
+# same 1 s integrations as `observation.toml` (the 2 h series), with a run name of
+# its own (`gnss_3h_c`) so that no series rewrites another's product.
+#
+# Why `_c`: the two earlier takes of this cast are on disk and in the catalog,
+# kept as they happened. `gnss_3h` lasted 56 s: one datagram whose payload offset
+# decoded as an enormous number made the receiver ask for that many bytes and die
+# of `MemoryError` 53 frames in, and the session restarted and rewrote its own
+# product. `gnss_3h_b` lasted ~9 min and is the worse failure because nothing
+# errored: one corrupted heap counter closed a heap at once, which dragged the
+# receiver's high-water mark far past the live counter, and from then on **every**
+# real packet was counted as a straggler and dropped -- the board kept streaming
+# into a receiver that would never hand over another frame (no log line, no
+# `dropped`, no crash). Both are fixed in `receiver/spead_packets.py`:
+# `MAX_HEAP_BYTES` bounds what a datagram may ask us to allocate, `MAX_HEAP_JUMP`
+# refuses a counter that cannot be a next heap, and a counter that goes back and
+# stays there re-anchors the assembler instead of silencing it
+# (`LATE_PACKETS_BEFORE_RESYNC`). The run name is UNIQUE in the catalog and the
+# SDHDF path is deterministic, so this retake takes the `_c` name -- the same
+# convention as `gnss_2h` / `gnss_2h_b`.
+#
+# The receiver's periodic line reports `malformed=`, `late=` and `resyncs=`: if
+# this take ends early, that line says whether the stream glitched.
+#
+# The hardware (board IPs, FPG path, register values, ADC setup, capture
+# blocks) is NOT here: it lives in the device profile YAML named by
+# [acquisition].device_profile -- `first_run_dec8_1k.config.yaml`, next to this
+# file -- and is never duplicated.
+
+version = "1.0"
+
+# --- session (one SDHDF file for all observations) ---------------------------
+[session]
+# One run name is one execution: the catalog refuses to add data to a closed
+# run, and the SDHDF path is deterministic (`<output_dir>/<name>.hdf`). The
+# rehearsal of this plan ran as `first_run`; the hardware runs carry their own
+# name so neither overwrites the other's file -- `gnss_2h_b` for the 2 h series,
+# `gnss_3h_c` for this one.
+name = "gnss_3h_c"
+# relative to the repository root: the products of this observation stay with
+# the observation, not in a shared directory
+output_dir = "observations/first_run/products"
+
+# --- acquisition: what this run decides --------------------------------------
+[acquisition]
+device_profile = "first_run_dec8_1k"  # <device_profile>.config.yaml
+device = "skarab_01"                  # logical name (metadata and logs)
+source = "spead"                      # the board emits the INAF SPEAD stream
+stream_transport = "udp"              # receiver -> recorder
+# dest_ip: the machine running uirapuru-acquire -- it has to be on the 40GbE
+# network, because the SKARAB resolves ARP only there (10.10.20.0/24)
+spead_host = "10.10.20.1"
+# dest_port: the port the receiver binds, written into the design's registers
+spead_port = 8512
+upload_fpg = false                    # the board already runs this design (see README)
+# Which products of the payload item 0x1800 are recorded, in the order they land
+# on the product axis of the SDHDF `data` array. The design carries four per
+# channel and all four are kept: in this setup ADC channel 0 is the polarisation
+# (`xx`, the sky) and channel 1 is a 50 ohm load (`yy`, the reference of the same
+# band), while `re_xy`/`im_xy` are the cross products, ~0 by construction and
+# carrying a ~-330 count correlator offset. 'flat' would keep the wire words and
+# mix the four into the channel axis -- measured 2026-09-21, and not a spectrum.
+payload_products = ["xx", "yy", "re_xy", "im_xy"]
+
+# --- control plane runtime ---------------------------------------------------
+[control]
+verbose = false
+# /var/lib/uirapuru e /var/log/uirapuru (os defaults) nao sao gravaveis na
+# bingo-02 sem root: sem o estado persistido nao ha guarda de instancia unica
+# nem recuperacao de sessao interrompida -- o que uma corrida longa precisa.
+state_path = "data/control_state.json"
+log_dir = "/tmp/uirapuru_logs"
+
+[scheduler]
+poll_interval_s = 0.5
+stop_timeout_s = 30.0
+max_restarts = 3
+restart_backoff_s = 5.0
+
+[metrics]
+host = "127.0.0.1"
+port = 9100
+
+[telemetry]
+kind = "unix"
+socket_path = "/tmp/uirapuru_control_telemetry.sock"
+
+# --- where the board software runs ------------------------------------------
+# `local` is what the simulated run uses: everything in one process tree, no
+# hardware. The field run needs `ssh`, because only the machine on the 40GbE
+# network can reach the board and receive the stream -- see README.md.
+[launcher]
+kind = "local"
+# where `<device_profile>.config.yaml` lives on the machine that owns it: here
+# it is the profile frozen next to this file, so the board side reads exactly
+# the one the plan names (and the catalog hashes)
+profile_dir = "observations/first_run"
+# kind = "ssh"
+# host = "192.168.10.1"              # bingo-02, the only host on the 40GbE
+# user = "lbarosi"
+# remote_repo = "/share/uirapuru"     # the workspace on that machine
+# profile_dir = "/share/uirapuru/observations/first_run"  # where <device_profile>.config.yaml lives
+# acquire_python = "/share/uirapuru/venvs/casperfpga27/bin/python"
+# record_python = "/share/uirapuru/src/uirapuru_telescope/.venv/bin/python"
+# connect_timeout_s = 10.0
+
+# --- how the control plane reaches the SKARAB field contract -----------------
+# The three operations (acquire/stop/stats) are the ones documented by the
+# script below: payload in, one JSON object on stdout, exit 0/1/2. With
+# [launcher] kind = "ssh" these paths are the ones on the acquisition machine.
+[skarab]
+script = "pipelines/python/uirapuru_decimation8_1k.py"
+# the field venv of the acquisition machine, built in-repo by
+# `make repositories && make skarab_py27_venv && make progska_portable`;
+# the interpreter needs the Peralex fork of casperfpga *and* PyYAML
+python = "/share/uirapuru/venvs/casperfpga27/bin/python"
+payload = "observations/first_run/first_run_dec8_1k.config.yaml"
+timeout_s = 300.0
+
+# --- the observing series (one SDHDF file holds them all) --------------------
+[[observations]]
+id = "01"
+name = "gnss_3h_c_sky"
+mode = "sky"                          # sky -> astronomy_data
+# 3 h de integrações de 1 s (acc_len 366210 no profile): 10800 amostras. Com os
+# quatro produtos por canal no eixo de produto (16 478 B por amostra, medido nos
+# produtos de 30 min de 2026-09-21), o arquivo sai em ~178 MB. Os marcadores de
+# frequência são as faixas GNSS dentro da banda:
+# GPS L2 1227,60 MHz, GLONASS L2 ~1246 MHz, Galileo E5b/BeiDou B2 1207,14 MHz.
+duration_s = 10800.0
+description = "GNSS-marked 3 h drift scan over the HI band (decimation-8 design)"
+
+[observations.mezzanine]
+decimation = 8
+integration = 1                       # 1 s de integração (acc_len 366210, medido)
+n_fft = 1024
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 1120.0         # the design's DDC centre
+bandwidth_mhz = 0.3662109375          # 375 MHz / 1024 canais (medido)
+
+# --- SDHDF metadata that cannot be derived from the observations --------------
+# The groups below land in the SDHDF file; observation_metadata.json next to
+# this file is the same content as a standalone template, for tools that take a
+# file instead of the plan.
+[metadata.project]
+REAL_USER = "Luciano Barosi"
+PROJECT_NAME = "Uirapuru First Light"
+PROJECT_PI = "BINGO Collaboration"
+
+[metadata.observation]
+OBSERVER = "lbarosi"
+# OBSERVATION_TYPE e `|S4` no schema bingo-1.0 (valores previstos: TRACK/SCAN),
+# entao "DRIFT-SCAN" chega truncado ao arquivo ("DRIF") ate o BINGO_SDHDF
+# alargar o campo. Nao e um valor valido no schema hoje: ver a spec na memoria.
+OBSERVATION_TYPE = "DRIFT-SCAN"
+INSTRUMENT = "UIRAPURU"
+RECEIVER = "UIRAPURU_REC_01"
+TELESCOPE = "UIRAPURU"
+PROJECT_ID = "BS-001"
+PROJECT_DESCRIPTION = "Uirapuru drift scan over the composite (H+V)/sqrt(2) channel of UIRAPURU_REC_01"
+NUMBER_OF_BEAMS = 1
+
+[metadata.instrument]
+NAME = "backend-01"
+MODEL = "Skarab"
+CONNECTION_TYPE = "40GbE"
+BITSTREAM_NAME = "first_run_dec8_1k.fpg"
+BITSTREAM_HASH = "7548f6d75e1ffaeca5c20238e9b0b5733811bcf640c8715113da9a5a67f305c8"
+FFT_LENGTH = 1024                     # canais espectrais da FFT do design
+CHANNEL_BANDWIDTH = 366210.9375       # Hz: o schema declara ESTE campo em Hz
+
+[metadata.receiver]
+RECEIVER_NAME = "UIRAPURU_REC_01"
+# Um unico canal vai ao backend: o braco SOMA do hibrido de 4 portas
+# (HH + VV) -> LNAs -> filtro 980-1260 -> SKARAB. O braco (HH - VV) esta
+# terminado ("Closed"). O canal gravado e, portanto, uma fonte COMPOSTA
+# (pol linear a 45 graus), nao H nem V: o campo de tipo de polarizacao do
+# schema (I/Q/U/V/RR/LL/XX/YY) nao descreve isso -- ver a spec do BINGO_SDHDF.
+NUMBER_OF_FEEDS = 1
+NUMBER_OF_POLARISATIONS = 1
+DIAGRAM_FILE = "UIRAPURU_REC_01.mmd"
+DIAGRAM_HASH = "607c6f0773f759ec1c25a54643105099144ae7c1a4f941348d67a846445a9b6e"
+
+[metadata.telescope]
+TELESCOPE_TYPE = "transit"
+
+[metadata.beam]
+LABEL = "beam_0"
+ALT = 0.0
+AZ = 0.0
+
+[metadata.band]
+LABEL = "band"                        # |S4: "band_0" nao cabe
+CENTRE_FREQUENCY = 1120.0             # MHz: o LO do DDC (o notch do espectro)
+LOW_FREQUENCY = 932.5                 # 1120 - 187,5 (375 MHz / 1024 canais)
+HIGH_FREQUENCY = 1307.5
+NUMBER_OF_CHANNELS = 1024
+# Dimension 1 of `data` is the schema's PRODUCT_TYPE axis, sized by this field:
+# the backend delivers the four products of the payload item 0x1800 (xx, yy,
+# re_xy, im_xy) and all of them are written -- see [acquisition].payload_products
+NUMBER_OF_POLARISATIONS = 4
+CHANNEL_WIDTH = 366.2109375           # kHz, unidade declarada pelo schema
+REQUESTED_INTEGRATION_TIME = 1.0      # s: acc_len 366210 = 1,000 dump/s (medido)
