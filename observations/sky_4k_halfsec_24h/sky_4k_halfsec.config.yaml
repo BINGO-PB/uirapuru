@@ -1,0 +1,107 @@
+# =============================================================================
+#  sky_4k_halfsec.config.yaml
+#  ---------------------------------------------------------------------------
+#  Device profile da campanha `sky_4k_halfsec_24h`: o design 4k de 2026-10-07
+#  (`inpe_decimation8_4k_v1_2026-10-07_1946.fpg`) com **integração de 0,5 s**.
+#
+#  É o perfil congelado `sky_4k_v1_1946_10min.config.yaml` com UMA diferença:
+#  `registers.acc_len`, 91553 -> 45776. O ADC, o DDC (1120 MHz), a decimação 8,
+#  o ganho por canal, o destino SPEAD, o fft_shift e a parada efetiva do stream
+#  são idênticos — o único eixo que muda é a cadência (e, com ela, o teto do
+#  acumulador u32).
+#
+#  Por que a metade: a 1,0 s o `xx` chegou a 7,8e8 (18% de 2^32) numa tomada de
+#  10 min, e a janela de 24 h a 1k de 2026-09-26 viu o acumulador ENROLAR no
+#  trânsito do Sol. Com `acc_len` a metade o mesmo céu acumula metade das
+#  contagens (~3,9e8, 9% do teto), com folga para o pico do dia.
+#
+#  Cadência: a taxa de frames da FFT é 375 MHz / n_fft. No 4k, 375e6/4096 =
+#  91552,73 frames/s, então `acc_len = 45776` integra em 0,49999 s (medido no
+#  mesmo build: 91553 -> 1,0 s exatos). "No máximo 0,5 s": 45776 fica logo
+#  abaixo, 45777 passaria.
+#
+#  Script deste design: pipelines/python/uirapuru_decimation8_4k.py (interface
+#  nova --acquire/--stop/--stats/--payload; LÊ este arquivo).
+#
+#  Precedência: defaults do script < este arquivo < argumentos da CLI
+#  Caminhos relativos são resolvidos a partir desta pasta.
+# =============================================================================
+
+# --- SKARAB -------------------------------------------------------------------
+skarab:
+  # Master primeiro; os demais são slaves (sincronizados pelo master).
+  ips:
+    # 40GbE: o único caminho validado com o stream SPEAD (a placa também
+    # responde controle por ele). 10.10.20.101 é o endereço do contrato
+    # (reserva DHCP na bingo-02, net/bingo02/dhcpd.conf, 06:50:02:0f:04:01).
+    - 10.10.20.101
+  timeout: 1.0        # timeout por requisição (s)
+  retries: 3          # tentativas por requisição
+
+# --- FPG ----------------------------------------------------------------------
+fpg:
+  # O mesmo bitstream da janela de 2026-10-08, apontado no lugar (não copiado).
+  # Resolvido a partir desta pasta -> pipelines/fpg/inpe_decimation8_4k_v1_2026-10-07_1946.fpg
+  #   size_bytes            3691258
+  #   sha256                acfc0edf265a4fb8f72852cc76184103009797f5241b4571fbf760d93d74158a
+  #   md5 (arquivo)         da002255a06e5effb7af29ad85aa5af8
+  #   md5_bitstream         56169e1130bab484bb724603cfb5a9a4
+  #   flash_write_checksum  55534_1988
+  file: ../../pipelines/fpg/inpe_decimation8_4k_v1_2026-10-07_1946.fpg
+  # false: a janela reusa o design que a abertura já subiu. Reprogramar sob uma
+  # janela de 24 h é risco sem retorno.
+  upload: false
+
+# --- ADC4x3G ------------------------------------------------------------------
+# Os dois canais do ADC recebem o céu, cada um em uma polarização
+# (canal 0 = H -> produto `xx`, canal 1 = V -> produto `yy`), como na janela de
+# 2026-10-08.
+adc:
+  configure: true              # false = não tocar no ADC (smoke test do UDP)
+  nyquist_zone: first          # first | second
+  data_mode: adc               # adc | ramp (ramp = padrão de teste)
+  channels_gain: [-6, -6, -6, -6]   # dB por canal [ch0, ch1, ch2, ch3], -6..15
+  ddc_centre_freq_hz: 1120000000    # frequência central dos DDCs (modo DDC)
+  decimation_rate: 8                # decimação do ADC
+  resampler: 0                      # 0=375 MHz, 1=320 MHz, 2=256 MHz
+  software_pps: false               # true = PPS gerado por software
+
+# --- SPEAD (destino do stream) ------------------------------------------------
+spead:
+  enabled: true
+  registers:
+    dest_ip: 10.10.20.1         # bingo-02, cliente UDP da cadeia
+    dest_port: 8512
+
+# --- Registradores de runtime -------------------------------------------------
+registers:
+  # 0,49999 s por integração (45776 x 4096 / 375e6). Metade do perfil de 1 s:
+  # duas amostras por segundo, o dobro do I/O de fechamento.
+  acc_len: 45776
+  # 1 bit por estágio do FFT: o 4k tem 12 estágios (4096 pontos) -> 4095.
+  fft_shift: 4095
+  shift: 0
+
+# Registradores de pulso: escreve 1 e em seguida 0.
+pulse_registers:
+  - rst_cpoge
+  - cnt_rst
+
+# --- Fluxo --------------------------------------------------------------------
+stream:
+  verify: true
+  acc_counter: acc_cnt        # registrador do contador de acumulação
+  settle_s: 0.3               # intervalo entre as duas leituras do contador
+
+# --- Parada (--stop) ----------------------------------------------------------
+# Só desabilitar a saída de dados dos ADCs NÃO interrompe o stream SPEAD neste
+# design: a parada efetiva zera `acc_len` e pulsa `cnt_rst`.
+stop:
+  registers:
+    acc_len: 0
+  pulse_registers:
+    - cnt_rst
+
+# --- Execução -----------------------------------------------------------------
+runtime:
+  log_level: INFO                # DEBUG | INFO | WARNING | ERROR

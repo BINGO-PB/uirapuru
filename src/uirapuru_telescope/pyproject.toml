@@ -49,6 +49,10 @@ dev = [
     # run the notebooks at the repository root (`notebooks/*.ipynb`): the
     # kernel has to be this project's environment, the notebooks find it
     "ipykernel>=6.29",
+    # and the bokeh/panel side of it: without `jupyter_bokeh` the bokeh
+    # extension is not loaded and the interactive panels (the waterfall of the
+    # analysis notebook) fall back to a static embed
+    "jupyter_bokeh>=4.0",
     # the acquisition E2E registers the session in the catalog (PostgreSQL)
     "bingo-sdhdf-files[db]",
 ]
@@ -78,8 +82,8 @@ uirapuru-catalog = { path = "../uirapuru_catalog", editable = true }
 # To develop against a local checkout instead, replace both entries with
 # `{ path = "/path/to/BINGO_SDHDF" }` (and, for the catalog,
 # `{ path = "/path/to/BINGO_SDHDF/bingo_sdhdf_files" }`), then `uv lock`.
-bingo-sdhdf = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git" }
-bingo-sdhdf-files = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git", subdirectory = "bingo_sdhdf_files" }
+bingo-sdhdf = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git", rev = "917d6eca446a60f9d30a99eefcabe443344aa934" }
+bingo-sdhdf-files = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git", subdirectory = "bingo_sdhdf_files", rev = "917d6eca446a60f9d30a99eefcabe443344aa934" }
 
 # ---------------------------------------------------------------------------
 # Test suite (acquire / control / record / orchestrator)

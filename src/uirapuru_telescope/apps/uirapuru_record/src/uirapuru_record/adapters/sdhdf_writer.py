@@ -278,6 +278,17 @@ class SdhdfRecordSink:
         #: rows already in the file when this session adds to one (``--append``,
         #: or a calibration pass on a session file): they are kept, not replaced
         self._existing_rows = 0
+        #: True once the file was created **streaming** (append-only): each dump
+        #: appends only its new rows and forgets them, so memory stays bounded
+        #: by the flush interval instead of the whole session
+        self._streaming = False
+        #: metadata stamp of every frame seen; the frames themselves are dropped
+        #: after a flush in streaming mode, so the cadence is measured from here
+        self._stamps: list[float] = []
+        #: frames received in total (pending + already flushed)
+        self._total_frames = 0
+        #: whether the band's frequency axis has been written to the file
+        self._frequency_written = False
 
     @property
     def _appending(self) -> bool:
@@ -299,6 +310,8 @@ class SdhdfRecordSink:
         array = np.atleast_2d(np.asarray(spectra, dtype="<f4"))
         self._note_products(int(array.shape[0]))
         self._frames.append((acc_n, timestamp, array))
+        self._stamps.append(float(timestamp))
+        self._total_frames += 1
         if self._flush_due():
             self.flush()
 
@@ -358,8 +371,11 @@ class SdhdfRecordSink:
         return self._chunks
 
     def flush(self) -> None:
-        """Persist the current waterfall and append a history line."""
+        """Persist the pending waterfall and append a history line."""
         self._ensure_file()
+        if self._streaming:
+            self._flush_streaming()
+            return
         document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
         self._write_waterfall_into(document)
         _mark_calibration(document, self._calibration)
@@ -376,9 +392,53 @@ class SdhdfRecordSink:
         if self._log is not None:
             self._log.info("flushed chunk %d (%d frames)", self._chunks, len(self._frames))
 
-    def _history_description(self) -> str:
+    def _flush_streaming(self) -> None:
+        """Append the pending rows to the resizable datasets, then forget them.
+
+        Only the new rows are written -- the engine resizes the dataset in place
+        -- so a dump costs O(pending) I/O and memory instead of O(session). That
+        is what keeps a 24 h acquisition inside the machine's RAM: the previous
+        whole-file rewrite peaked at ~3x the file size and was killed by the OOM
+        killer at 12,5 GB on 2026-10-09.
+        """
+        pending = len(self._frames)
+        n_products = self._nproducts or 1
+        if pending:
+            waterfall = np.zeros((pending, n_products, self._nchannels, 1), dtype="<f4")
+            for index, (_acc, _ts, spectra) in enumerate(self._frames):
+                rows = min(spectra.shape[0], n_products)
+                columns = min(spectra.shape[1], self._nchannels)
+                waterfall[index, :rows, :columns, 0] = spectra[:rows, :columns]
+            sdhdf_factory.append_integrations(self._output, waterfall, dataset_path=self._data_path)
+            if not self._frequency_written:
+                axis = self._frequency_axis().reshape(1, self._nchannels)
+                sdhdf_factory.overwrite_dataset(self._output, self._freq_path, axis)
+                self._frequency_written = True
+            if self._nproducts == len(self._products):
+                sdhdf_factory.set_dataset_attribute(
+                    self._output,
+                    self._data_path,
+                    _PRODUCT_TYPE_ATTRIBUTE,
+                    ",".join(self._products),
+                )
+        self._frames = []
+        self._chunks += 1
+        sdhdf_factory.append_history(
+            self._output,
+            process="uirapuru_record",
+            description=self._history_description(self._total_frames),
+            host=socket.gethostname(),
+            date=_now_utc(),
+        )
+        self._flushed_count = 0
+        self._last_flush = time.monotonic()
+        if self._log is not None:
+            self._log.info("flushed chunk %d (%d frames)", self._chunks, pending)
+
+    def _history_description(self, frames: int | None = None) -> str:
         """History line for a flush, naming the load when calibrating."""
-        text = f"chunk {self._chunks}: {len(self._frames)} frames flushed"
+        count = len(self._frames) if frames is None else frames
+        text = f"chunk {self._chunks}: {count} frames flushed"
         if self._existing_rows:
             text = f"{text} ({self._existing_rows} already in the file)"
         if self._calibration:
@@ -386,7 +446,8 @@ class SdhdfRecordSink:
         return text
 
     def close(self) -> SinkResult:
-        if len(self._frames) > self._flushed_count or not self._initialized:
+        pending = bool(self._frames) if self._streaming else len(self._frames) > self._flushed_count
+        if pending or not self._initialized:
             self.flush()
         self._finalize_metadata()
         self._check_declared_products()
@@ -400,14 +461,17 @@ class SdhdfRecordSink:
 
         ``UTC_END``, the integration counts, the measured integration time, the
         software identity and the ``software_versions`` rows are all runtime
-        facts: the engine fills the file from the observation metadata when it
-        creates it, so they are written here -- after the last flush -- in a
-        single pass over the file.
+        facts. A streaming file gets them **stamped in place** -- one row at a
+        time, never touching the waterfall; a whole-file session gets them by
+        rewriting the file once, as before.
         """
         if not self._output.is_file():
             return
-        document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
         started, ended = self._start or _now_utc(), _now_utc()
+        if self._streaming:
+            self._finalize_streaming(started, ended)
+            return
+        document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
         _set_row_values(document, _PRIMARY_HEADER_PATH, {"UTC_END": ended})
         _set_row_values(
             document,
@@ -432,6 +496,34 @@ class SdhdfRecordSink:
         )
         _append_rows(document, _SOFTWARE_VERSIONS_PATH, _software_rows())
         sdhdf_factory.write_sdhdf(document, self._output)
+
+    def _finalize_streaming(self, started: str, ended: str) -> None:
+        """Stamp the closing facts in place, without rewriting the waterfall."""
+        integration_time = self._integration_time(started, ended)
+        sdhdf_factory.stamp_row(self._output, _PRIMARY_HEADER_PATH, {"UTC_END": ended})
+        sdhdf_factory.stamp_row(
+            self._output,
+            _BAND_PARAMETERS_PATH,
+            {
+                "NUMBER_OF_INTEGRATIONS": self._total_rows(),
+                "PARTIAL_NUMBER_OF_INTEGRATIONS": 0,
+            },
+        )
+        sdhdf_factory.stamp_row(
+            self._output,
+            _OBSERVATION_PARAMETERS_PATH,
+            {"UTC": started, "INTEGRATION_TIME": integration_time},
+        )
+        sdhdf_factory.stamp_row(
+            self._output,
+            _CONTROLLER_CONFIGURATION_PATH,
+            {
+                "ACQUISITION_SOFTWARE_NAME": "uirapuru_telescope",
+                "ACQUISITION_SOFTWARE_VERSION": _distribution_version("uirapuru-record"),
+            },
+        )
+        for row in _software_rows():
+            sdhdf_factory.append_table_row(self._output, _SOFTWARE_VERSIONS_PATH, row)
 
     def _check_declared_products(self) -> None:
         """Compare the product axis actually written with the declared one.
@@ -466,7 +558,7 @@ class SdhdfRecordSink:
         frames' own spacing is used only when the session is too short for that,
         and a disagreement between the two is reported instead of swallowed.
         """
-        stamps = np.asarray([stamp for _acc, stamp, _spectrum in self._frames], dtype="f8")
+        stamps = np.asarray(self._stamps, dtype="f8")
         spacing = float(np.median(np.diff(np.sort(stamps)))) if stamps.size > 1 else 0.0
         elapsed = (_parse_dt(ended) - _parse_dt(started)).total_seconds()
         if not stamps.size or elapsed <= 1.0:
@@ -524,7 +616,7 @@ class SdhdfRecordSink:
                 msg = f"catalog registration failed for {self._output.name}: {error}"
                 self._log.error(msg)
         return SinkResult(
-            frames=len(self._frames),
+            frames=self._total_frames,
             valid=valid,
             registered=registered,
             run_id=run_id,
@@ -554,13 +646,21 @@ class SdhdfRecordSink:
             self._initialized = True
             return
         observation["CALIBRATION_MODE"] = "ON" if self._calibration else "OFF"
-        sdhdf_factory.init_observation(
+        # a fresh file is created **streaming**: the waterfall is resizable and
+        # each dump appends only its rows (see ``_flush_streaming``). A file this
+        # session adds to (``--append``/calibration) was created whole by an
+        # earlier pass and keeps the read-modify-write path.
+        sdhdf_factory.create_streaming(
             self._output,
             metadata=metadata,
             beams=self._beams,
             bands=self._bands,
             compression=self._compression,
+            products=self._nproducts or 1,
+            channels=self._nchannels,
+            bins=1,
         )
+        self._streaming = True
         self._initialized = True
 
     def _guard_existing_file(self) -> None:
@@ -671,7 +771,7 @@ class SdhdfRecordSink:
 
     def _total_rows(self) -> int:
         """Integrations in the file as this session leaves it."""
-        return self._existing_rows + len(self._frames)
+        return self._existing_rows + self._total_frames
 
     def _name_products(self, data_node, n_products: int) -> None:
         """Name the product axis in the dataset's own ``PRODUCT_TYPE`` attribute.
@@ -746,4 +846,4 @@ class SdhdfRecordSink:
         """
         if self._continuing:
             return RunStatus.COMPLETED
-        return _run_status(len(self._frames))
+        return _run_status(self._total_frames)
