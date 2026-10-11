@@ -42,9 +42,15 @@ from pathlib import Path
 
 import numpy as np
 from bingo_sdhdf import factory as sdhdf_factory
+from bingo_sdhdf.application.create import BandShape
 from bingo_sdhdf.application.history import HistoryRecorder
 from bingo_sdhdf.application.rows import coerce_value
-from uirapuru_catalog.domain.enums import PassKind, RunStatus, SourceKind, StreamTransport
+from uirapuru_catalog.domain.enums import (
+    PassKind,
+    RunStatus,
+    SourceKind,
+    StreamTransport,
+)
 
 from uirapuru_record.adapters.catalog_registry import sdhdf_product_draft
 from uirapuru_record.ports.registrar import RunRegistrarPort
@@ -73,6 +79,11 @@ EXISTING_APPEND = "append"
 
 #: observation modes that fill ``calibrator_data`` instead of ``astronomy_data``
 _CALIBRATION_LOADS = ("hot", "warm", "cold")
+#: the band the BINGO recording writes into (one beam, one band), and its two
+#: data groups: ``astronomy_data`` (sky) and ``calibrator_data`` (hot/warm/cold)
+_BAND = "beam_0/band_0"
+_ASTRONOMY_DATA = "astronomy_data"
+_CALIBRATOR_DATA = "calibrator_data"
 _ASTRONOMY_DATA_PATH = "beam_0/band_0/astronomy_data/data"
 _CALIBRATOR_DATA_PATH = "beam_0/band_0/calibrator_data/data"
 _ASTRONOMY_FREQ_PATH = "beam_0/band_0/astronomy_data/frequency"
@@ -82,6 +93,11 @@ _BAND_PARAMETERS_PATH = "beam_0/metadata/band_parameters"
 _OBSERVATION_PARAMETERS_PATH = "beam_0/band_0/metadata/observation_parameters"
 _CONTROLLER_CONFIGURATION_PATH = "configuration/controller_configuration"
 _SOFTWARE_VERSIONS_PATH = "metadata/software_versions"
+
+#: frame timestamps are UNIX seconds (the receiver rebuilds them from the SPEAD
+#: immediates as ``sync_time + ticks/scale``); the file carries MJD.
+_UNIX_EPOCH_MJD = 40587.0
+_SECONDS_PER_DAY = 86400.0
 
 #: the decimation-8 design's grid (centre MHz, width MHz): used when the
 #: observation metadata does not describe the band, so the axis is never made up
@@ -155,20 +171,24 @@ def _append_rows(document, path: str, values: Sequence[Mapping[str, object]]) ->
     node.shape = tuple(array.shape)
 
 
-def _mark_calibration(document, calibration: bool) -> None:
-    """Flip ``primary_header.CALIBRATION_MODE`` on an existing session file.
+def _mark_calibration(path: str | Path, calibration: bool) -> None:
+    """Flip ``primary_header.CALIBRATION_MODE`` in place (no rewrite).
 
     The first pass creates the file with the flag already set; a calibration
-    pass appended to an existing file has to update the header row.
+    pass appended to an existing file has to update the header row -- and a
+    header row is metadata: it is stamped, not rewritten (engine ADR-0011).
     """
-    node = document.find(_PRIMARY_HEADER_PATH)
-    rows = np.asarray(node.data)
-    if rows.size == 0 or "CALIBRATION_MODE" not in rows.dtype.names:
-        return
-    value = coerce_value("ON" if calibration else "OFF", rows.dtype["CALIBRATION_MODE"])
-    rows["CALIBRATION_MODE"] = value
-    node.data = rows
-    node.shape = tuple(rows.shape)
+    sdhdf_factory.default_appender().set_table_field(
+        path,
+        table_path=_PRIMARY_HEADER_PATH,
+        field="CALIBRATION_MODE",
+        value="ON" if calibration else "OFF",
+    )
+
+
+def _mjd_of(unix_seconds: float) -> float:
+    """Convert a frame timestamp (UNIX seconds) to MJD."""
+    return _UNIX_EPOCH_MJD + float(unix_seconds) / _SECONDS_PER_DAY
 
 
 def _pass_kind(calibration_mode: str) -> PassKind:
@@ -257,6 +277,7 @@ class SdhdfRecordSink:
         self._stream_transport = stream_transport
         self._calibration_mode = calibration_mode
         self._calibration = calibration_mode in _CALIBRATION_LOADS
+        self._data_group = _CALIBRATOR_DATA if self._calibration else _ASTRONOMY_DATA
         self._data_path = _CALIBRATOR_DATA_PATH if self._calibration else _ASTRONOMY_DATA_PATH
         self._freq_path = _CALIBRATOR_FREQ_PATH if self._calibration else _ASTRONOMY_FREQ_PATH
         self._flush_interval = flush_interval
@@ -358,23 +379,55 @@ class SdhdfRecordSink:
         return self._chunks
 
     def flush(self) -> None:
-        """Persist the current waterfall and append a history line."""
+        """Append the frames received since the last flush, plus a history line.
+
+        Only the new frames are written: the waterfall, its MJD time axis and
+        its band grid grow *in place*, so a flush costs what it adds instead of
+        rewriting the file recorded so far (engine ADR-0011). Measured on a
+        70 MB session: ~660 ms to rewrite against ~1 ms to append one
+        integration.
+        """
         self._ensure_file()
-        document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
-        self._write_waterfall_into(document)
-        _mark_calibration(document, self._calibration)
+        pending = self._frames[self._flushed_count :]
+        if not pending:
+            return
         self._chunks += 1
-        HistoryRecorder(document).record_history(
+        sdhdf_factory.append_integrations(
+            self._output,
+            band=_BAND,
+            payload=self._block(pending),
+            times_mjd=[_mjd_of(timestamp) for _acc, timestamp, _spectra in pending],
+            frequencies_mhz=np.tile(self._frequency_axis(), (len(pending), 1)),
+            data_group=self._data_group,
+        )
+        if self._calibration:
+            _mark_calibration(self._output, self._calibration)
+        sdhdf_factory.record_history(
+            self._output,
             process="uirapuru_record",
             description=self._history_description(),
             host=socket.gethostname(),
             date=_now_utc(),
         )
-        sdhdf_factory.write_sdhdf(document, self._output)
         self._flushed_count = len(self._frames)
         self._last_flush = time.monotonic()
         if self._log is not None:
             self._log.info("flushed chunk %d (%d frames)", self._chunks, len(self._frames))
+
+    def _block(self, frames: list[tuple[int, float, np.ndarray]]) -> np.ndarray:
+        """The frames as one waterfall block ``(n, products, channels, 1)``.
+
+        Dimension 1 is the product axis (the schema's ``PRODUCT_TYPE``), so a
+        frame lands as ``block[i, :, :, 0]`` -- the same rule the whole-file
+        write followed, applied to the new integrations only.
+        """
+        n_products = self._nproducts or len(self._products) or 1
+        block = np.zeros((len(frames), n_products, self._nchannels, 1), dtype="<f4")
+        for index, (_acc, _ts, spectra) in enumerate(frames):
+            rows = min(spectra.shape[0], n_products)
+            columns = min(spectra.shape[1], self._nchannels)
+            block[index, :rows, :columns, 0] = spectra[:rows, :columns]
+        return block
 
     def _history_description(self) -> str:
         """History line for a flush, naming the load when calibrating."""
@@ -398,17 +451,26 @@ class SdhdfRecordSink:
     def _finalize_metadata(self) -> None:
         """Write the facts that only exist once the observation is over.
 
-        ``UTC_END``, the integration counts, the measured integration time, the
-        software identity and the ``software_versions`` rows are all runtime
-        facts: the engine fills the file from the observation metadata when it
-        creates it, so they are written here -- after the last flush -- in a
-        single pass over the file.
+        ``UTC_END``, the lifecycle status, the integration counts, the measured
+        integration time, the software identity and the ``software_versions``
+        rows are all runtime facts: the engine fills the file from the
+        observation metadata when it creates it, so they are written here --
+        after the last flush -- in a single pass over the file.
+
+        The pass is a read-modify-write on purpose: it runs **once per session**
+        (a rewrite of the session file), while the per-flush path appends. The
+        data's ``PRODUCT_TYPE`` attribute is named here too, for the same reason:
+        an attribute is not something an append can carry.
         """
         if not self._output.is_file():
             return
         document = sdhdf_factory.read_sdhdf(self._output, lazy=False)
         started, ended = self._start or _now_utc(), _now_utc()
-        _set_row_values(document, _PRIMARY_HEADER_PATH, {"UTC_END": ended})
+        _set_row_values(
+            document,
+            _PRIMARY_HEADER_PATH,
+            {"UTC_END": ended, "OBSERVATION_STATUS": self._file_status()},
+        )
         _set_row_values(
             document,
             _BAND_PARAMETERS_PATH,
@@ -420,7 +482,10 @@ class SdhdfRecordSink:
         _set_row_values(
             document,
             _OBSERVATION_PARAMETERS_PATH,
-            {"UTC": started, "INTEGRATION_TIME": self._integration_time(started, ended)},
+            {
+                "UTC": started,
+                "INTEGRATION_TIME": self._integration_time(started, ended),
+            },
         )
         _set_row_values(
             document,
@@ -431,7 +496,32 @@ class SdhdfRecordSink:
             },
         )
         _append_rows(document, _SOFTWARE_VERSIONS_PATH, _software_rows())
+        data_node = document.find(self._data_path)
+        if data_node is not None:
+            self._name_products(data_node, self._nproducts or 1)
+        HistoryRecorder(document).record_history(
+            process="uirapuru_record",
+            description=(
+                f"session {self._file_status()}: {self._total_rows()} integration(s) "
+                f"in {self._chunks} chunk(s), {self._calibration_mode} pass"
+            ),
+            host=socket.gethostname(),
+            date=_now_utc(),
+        )
         sdhdf_factory.write_sdhdf(document, self._output)
+
+    def _file_status(self) -> str:
+        """What the file says about its own lifecycle (engine ADR-0011).
+
+        A part of a session that will go on (``--leave-open``) is ``open``; a
+        recording that landed nothing is ``aborted`` -- the same rule the run's
+        own status follows -- and anything else is ``closed``.
+        """
+        if self._leave_open:
+            return "open"
+        if not len(self._frames):
+            return "aborted"
+        return "closed"
 
     def _check_declared_products(self) -> None:
         """Compare the product axis actually written with the declared one.
@@ -554,12 +644,20 @@ class SdhdfRecordSink:
             self._initialized = True
             return
         observation["CALIBRATION_MODE"] = "ON" if self._calibration else "OFF"
+        # the data dimensions this recording will produce, declared at creation:
+        # the arrays are then born the right size and every append only grows the
+        # time axis (engine ADR-0011). The band_parameters row still states what
+        # the *metadata* declares -- a disagreement is reported, not overridden.
         sdhdf_factory.init_observation(
             self._output,
             metadata=metadata,
             beams=self._beams,
             bands=self._bands,
             compression=self._compression,
+            band_shape=BandShape(
+                channels=self._nchannels,
+                polarisations=self._nproducts or len(self._products) or 1,
+            ),
         )
         self._initialized = True
 
@@ -623,51 +721,6 @@ class SdhdfRecordSink:
                 )
             self._metadata = data
         return self._metadata
-
-    def _write_waterfall_into(self, document) -> None:
-        """Write the accumulated frames onto the data and frequency arrays.
-
-        Dimension 1 of ``data`` is the product axis (the schema's
-        ``PRODUCT_TYPE``), so every frame lands as ``waterfall[i, :, :, 0]``. A
-        session that is *added to* a file keeps the rows already written there:
-        the new integrations are appended after them, never over them.
-        """
-        data_node = document.find(self._data_path)
-        first = self._existing_rows
-        n = len(self._frames)
-        n_products = self._nproducts or 1
-        waterfall = np.zeros((first + n, n_products, self._nchannels, 1), dtype="<f4")
-        if first:
-            self._copy_existing_rows(waterfall, data_node)
-        for index, (_acc, _ts, spectra) in enumerate(self._frames):
-            rows = min(spectra.shape[0], n_products)
-            columns = min(spectra.shape[1], self._nchannels)
-            waterfall[first + index, :rows, :columns, 0] = spectra[:rows, :columns]
-
-        data_node.data = waterfall
-        data_node.shape = tuple(waterfall.shape)
-        self._name_products(data_node, n_products)
-
-        freq_node = document.find(self._freq_path)
-        freq_arr = self._frequency_axis().reshape(1, self._nchannels)
-        freq_node.data = freq_arr
-        freq_node.shape = tuple(freq_arr.shape)
-
-    def _copy_existing_rows(self, waterfall: np.ndarray, data_node) -> None:
-        """Carry the rows already in the file into the array being written.
-
-        The array being replaced may be wider or narrower than this session's
-        (another channel count, another product count): what fits is copied
-        dimension by dimension, and nothing is invented for what does not.
-        """
-        existing = np.asarray(data_node.data)
-        if existing.ndim != waterfall.ndim:
-            return
-        limits = [
-            min(waterfall.shape[axis], existing.shape[axis]) for axis in range(waterfall.ndim)
-        ]
-        slice_ = tuple(slice(0, limit) for limit in limits)
-        waterfall[slice_] = existing[slice_]
 
     def _total_rows(self) -> int:
         """Integrations in the file as this session leaves it."""

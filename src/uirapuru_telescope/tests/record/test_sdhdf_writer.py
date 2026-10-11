@@ -472,10 +472,12 @@ def test_sink_chunked_flush_records_history(tmp_path: Path, metadata_file: Path)
     assert node.shape == (10, 1, 256, 1)
 
     history = sdhdf_factory.query_history(output)
-    assert len(history) == 4
+    # one row per chunk, plus the row that closes the session (engine ADR-0011)
+    assert len(history) == 5
     assert all(entry.process == "uirapuru_record" for entry in history)
     assert history[0].description == "chunk 1: 3 frames flushed"
-    assert history[-1].description == "chunk 4: 10 frames flushed"
+    assert history[3].description == "chunk 4: 10 frames flushed"
+    assert history[-1].description.startswith("session closed: 10 integration(s)")
 
 
 def test_sink_compression_preserved_after_flush(tmp_path: Path, metadata_file: Path) -> None:

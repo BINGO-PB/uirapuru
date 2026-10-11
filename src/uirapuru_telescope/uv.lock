@@ -133,7 +133,7 @@ wheels = [
 [[package]]
 name = "bingo-sdhdf"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git#56fc47f5d247870d38f03acb983881f0b4072518" }
+source = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git#e5aa3688ff7d5fd6efd329d5a6f24806947c2208" }
 dependencies = [
     { name = "h5py" },
     { name = "pydantic" },
@@ -142,7 +142,7 @@ dependencies = [
 [[package]]
 name = "bingo-sdhdf-files"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files#56fc47f5d247870d38f03acb983881f0b4072518" }
+source = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files#e5aa3688ff7d5fd6efd329d5a6f24806947c2208" }
 dependencies = [
     { name = "bingo-sdhdf" },
     { name = "sqlmodel" },

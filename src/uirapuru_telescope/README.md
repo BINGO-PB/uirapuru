@@ -42,6 +42,36 @@ To develop against a local engine checkout, replace the two git entries with
 To move to a newer engine revision: `uv lock --upgrade-package bingo-sdhdf
 --upgrade-package bingo-sdhdf-files`.
 
+> **Engine revision:** the recorder's incremental contract (below) needs the
+> engine's `append_integrations`/`finish_sdhdf`/`BandShape` and the band's
+> ``time``/``frequency`` axes (engine repository, `docs/adr/0011`). That
+> revision is **published**: `uv.lock` pins `bingo-sdhdf` and
+> `bingo-sdhdf-files` at the engine `main` that carries it.
+
+## What the recorder writes
+
+Following the engine's contract (ADR-0011 in the engine repository):
+
+- **it appends.** Every flush adds only the frames received since the last one
+  through `bingo_sdhdf.factory.append_integrations`: the waterfall, its MJD
+  `time` axis and its `frequency` axis grow *in place*, so a flush costs the
+  frames it adds instead of the file recorded so far (measured: ~660 ms to
+  rewrite a 70 MB session against ~1 ms to append one integration);
+- **it records time.** `astronomy_data/time` (and `calibrator_data/time`) carry
+  the MJD (UTC, unit `d`) of each integration, converted from the UNIX timestamp
+  the receiver rebuilds from the SPEAD immediates. The channel axis comes from
+  the band the observation metadata declares (`CENTRE_FREQUENCY` and
+  `CHANNEL_WIDTH`, or the `LOW_FREQUENCY`/`HIGH_FREQUENCY` edges);
+- **it declares what it records.** The file is created with
+  `BandShape(channels=nchannels, polarisations=1)`, so the arrays, the
+  `band_parameters` row and the data agree — instead of the template's
+  1500 x 2 — and `NUMBER_OF_INTEGRATIONS` follows every append;
+- **it closes the session.** Once the last flush is in, `OBSERVATION_STATUS`
+  and `UTC_END` are stamped and a history row says what was recorded. A file
+  that still says `open` is a session whose acquisition did not finish, and
+  `bingo-sdhdf-files repair <file>` finishes it (status, `UTC_END`, history,
+  `--rebuild-layout` for files written before the layout existed).
+
 The SKARAB-side layer of `uirapuru_acquire` (`src/uirapuru_acquire/skarab/`)
 plus the shared `frame`/`ports`/`*_stream_server` modules stay in the
 **Python 2.7 + Python 3 common subset** — the field runtime uses the conda
