@@ -46,20 +46,29 @@ To move to a newer engine revision: `uv lock --upgrade-package bingo-sdhdf
 > engine's `append_integrations`/`finish_sdhdf`/`BandShape` and the band's
 > ``time``/``frequency`` axes (engine repository, `docs/adr/0011`). That
 > revision is **published**: `uv.lock` pins `bingo-sdhdf` and
-> `bingo-sdhdf-files` at the engine `main` that carries it.
+> `bingo-sdhdf-files` at the engine `main` that carries it. The recorder also
+> runs against the engine that replaced the MJD `time` axis with seconds since
+> `UTC_START` (ADR-0011 §3): it detects which scale the installed engine writes
+> from the file's own `UNIT` attribute, so bumping the pin needs no code change.
 
 ## What the recorder writes
 
 Following the engine's contract (ADR-0011 in the engine repository):
 
 - **it appends.** Every flush adds only the frames received since the last one
-  through `bingo_sdhdf.factory.append_integrations`: the waterfall, its MJD
-  `time` axis and its `frequency` axis grow *in place*, so a flush costs the
+  through `bingo_sdhdf.factory.append_integrations`: the waterfall, its `time`
+  axis and its `frequency` axis grow *in place*, so a flush costs the
   frames it adds instead of the file recorded so far (measured: ~660 ms to
   rewrite a 70 MB session against ~1 ms to append one integration);
 - **it records time.** `astronomy_data/time` (and `calibrator_data/time`) carry
-  the MJD (UTC, unit `d`) of each integration, converted from the UNIX timestamp
-  the receiver rebuilds from the SPEAD immediates. The channel axis comes from
+  the instant of each integration, converted from the UNIX timestamp the
+  receiver rebuilds from the SPEAD immediates. The recorder writes **seconds
+  since the file's `UTC_START`** (the scale of engine ADR-0011 §3, which keeps a
+  sub-second cadence strictly increasing) and follows the unit the file
+  declares: a session file written before that engine revision carries MJD days
+  (`UNIT = "d"`) and keeps being appended in days, so one axis never mixes two
+  scales. A pass added to a session keeps **the session's** `UTC_START` as the
+  origin, not the one its own metadata declares. The channel axis comes from
   the band the observation metadata declares (`CENTRE_FREQUENCY` and
   `CHANNEL_WIDTH`, or the `LOW_FREQUENCY`/`HIGH_FREQUENCY` edges);
 - **it declares what it records.** The file is created with

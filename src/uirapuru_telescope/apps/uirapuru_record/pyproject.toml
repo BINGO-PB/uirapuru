@@ -9,7 +9,10 @@ requires-python = ">=3.11"
 # plain path source — no git round-trip for code that lives here). The `[db]`
 # extra is psycopg: the field catalog is PostgreSQL, and depending on it
 # transitively through the engine would break the day that dependency goes.
-dependencies = ["bingo-sdhdf", "bingo-sdhdf-files", "uirapuru-catalog[db]"]
+# `h5py` is declared because the sink reads the session file's own time axis
+# (its `UNIT` attribute and `UTC_START`) before appending to it, rather than
+# relying on the engine to depend on `h5py` for us.
+dependencies = ["bingo-sdhdf", "bingo-sdhdf-files", "uirapuru-catalog[db]", "h5py>=3.10"]
 
 [build-system]
 requires = ["hatchling"]

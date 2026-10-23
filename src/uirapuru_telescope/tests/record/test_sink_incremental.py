@@ -15,6 +15,8 @@ file's contents against the frames that produced it.
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import h5py
@@ -37,6 +39,31 @@ def _sink(tmp_path: Path, metadata_file: Path, **kwargs: object) -> SdhdfRecordS
     return SdhdfRecordSink(tmp_path / "obs.hdf", metadata_file, nchannels=128, **kwargs)
 
 
+def _axis_unix(handle: h5py.File) -> np.ndarray:
+    """The time axis resolved to UNIX seconds, whatever unit it declares.
+
+    A file written by the current engine counts **seconds since `UTC_START`**
+    (engine ADR-0011 §3); one written before that revision carries **MJD days**.
+    The recorder follows the file, so what these tests assert is the instant of
+    each integration — the fact a reader recovers either way.
+    """
+    times = np.asarray(handle[TIME][:], dtype="f8")
+    unit = handle[TIME].attrs["UNIT"][0][2].decode()
+    if unit == "s":
+        start = handle[HEADER][0]["UTC_START"].decode()
+        origin = datetime.fromisoformat(start).replace(tzinfo=UTC).timestamp()
+        return origin + times
+    assert unit == "d", unit
+    return (times - 40587.0) * 86400.0
+
+
+def _rewrite_utc_start(metadata_file: Path, utc_start: str) -> None:
+    """Point the template at another session start (the axis' origin)."""
+    data = json.loads(metadata_file.read_text())
+    data["observation"]["UTC_START"] = utc_start
+    metadata_file.write_text(json.dumps(data))
+
+
 def test_the_file_carries_the_time_of_every_integration(
     tmp_path: Path, metadata_file: Path
 ) -> None:
@@ -49,11 +76,15 @@ def test_the_file_carries_the_time_of_every_integration(
     with h5py.File(tmp_path / "obs.hdf", "r") as handle:
         times = handle[TIME][:]
         assert times.shape[0] == handle[DATA].shape[0] == 4
-        assert times[0] == pytest.approx(60000.0)
-        assert times[1] == pytest.approx(60000.0 + 0.5 / 86400.0)
-        # days: the array is MJD, as the schema's time axis declares
-        assert handle[TIME].attrs["UNIT"][0][2] == b"d"
-        # and that axis is attached to the waterfall's time dimension
+        # the instant of every integration survives the axis' own scale
+        assert _axis_unix(handle).tolist() == pytest.approx(
+            [_UNIX_OF_MJD_60000 + 0.5 * index for index in range(4)], abs=1e-6
+        )
+        # seconds since UTC_START (current engine) or MJD days (pre-revision)
+        assert handle[TIME].attrs["UNIT"][0][2] in (b"s", b"d")
+        # and a sub-second cadence stays strictly increasing on the axis itself
+        assert np.all(np.diff(np.asarray(times, dtype="f8")) > 0)
+        # the axis is attached to the waterfall's time dimension
         assert list(handle[DATA].dims[0].keys())
 
 
@@ -70,7 +101,7 @@ def test_a_flush_only_appends_to_the_file(tmp_path: Path, metadata_file: Path) -
         assert handle[TIME].shape[0] == 6
         assert handle[FREQ].shape[0] == 6
         # the first chunk is still the first chunk
-        assert handle[TIME][0] == pytest.approx(60000.0)
+        assert _axis_unix(handle)[0] == pytest.approx(_UNIX_OF_MJD_60000, abs=1e-6)
         # the layout the schema declares is what makes appending possible
         assert handle[DATA].maxshape[0] is None
         assert handle[DATA].chunks is not None
@@ -93,8 +124,32 @@ def test_appending_extends_a_file_that_is_already_there(
     with h5py.File(tmp_path / "obs.hdf", "r") as handle:
         assert handle[DATA].shape[0] == 5
         assert handle[TIME].shape[0] == 5
-        assert float(handle[TIME][0]) == pytest.approx(60000.0)
-        assert float(handle[TIME][-1]) == pytest.approx(60000.0 + 11.0 / 86400.0)
+        assert _axis_unix(handle)[0] == pytest.approx(_UNIX_OF_MJD_60000, abs=1e-6)
+        assert _axis_unix(handle)[-1] == pytest.approx(_UNIX_OF_MJD_60000 + 11.0, abs=1e-6)
+
+
+def test_a_second_pass_keeps_the_origin_of_the_file(tmp_path: Path, metadata_file: Path) -> None:
+    """The axis counts from the session's UTC_START, not from this pass'.
+
+    A calibration pass -- or ``existing=append`` -- opens a file whose axis is
+    already anchored. Re-basing it on the metadata this pass happens to carry
+    would put two origins on one axis, so the file's own start wins.
+    """
+    first = _sink(tmp_path, metadata_file)
+    for index in range(2):
+        first.add_frame(index, _UNIX_OF_MJD_60000 + index, np.zeros(128, dtype="<f4"))
+    first.close()
+
+    _rewrite_utc_start(metadata_file, "2025-01-01T00:00:00")
+    second = _sink(tmp_path, metadata_file, existing=EXISTING_APPEND)
+    second.add_frame(0, _UNIX_OF_MJD_60000 + 100, np.zeros(128, dtype="<f4"))
+    second.close()
+
+    with h5py.File(tmp_path / "obs.hdf", "r") as handle:
+        assert _axis_unix(handle).tolist() == pytest.approx(
+            [_UNIX_OF_MJD_60000, _UNIX_OF_MJD_60000 + 1, _UNIX_OF_MJD_60000 + 100],
+            abs=1e-6,
+        )
 
 
 def test_the_session_states_that_it_ended(tmp_path: Path, metadata_file: Path) -> None:

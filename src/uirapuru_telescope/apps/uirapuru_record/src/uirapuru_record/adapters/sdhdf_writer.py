@@ -33,6 +33,7 @@ spell this correlator's product set (ADR-0012 §4-§5).
 from __future__ import annotations
 
 import importlib.metadata
+import inspect
 import json
 import socket
 import time
@@ -40,6 +41,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+import h5py
 import numpy as np
 from bingo_sdhdf import factory as sdhdf_factory
 from bingo_sdhdf.application.create import BandShape
@@ -95,9 +97,26 @@ _CONTROLLER_CONFIGURATION_PATH = "configuration/controller_configuration"
 _SOFTWARE_VERSIONS_PATH = "metadata/software_versions"
 
 #: frame timestamps are UNIX seconds (the receiver rebuilds them from the SPEAD
-#: immediates as ``sync_time + ticks/scale``); the file carries MJD.
+#: immediates as ``sync_time + ticks/scale``).
+#
+#: The time axis they feed is encoded in **seconds since the file's
+#: ``UTC_START``** (engine ADR-0011 §3): the acquisition cadence is sub-second,
+#: and a ``float64`` MJD at ~6e4 days cannot keep adjacent integrations
+#: distinct. A session file written by an engine that predates that revision
+#: still carries MJD days (``UNIT = "d"``); the recorder follows the unit the
+#: file declares, so it appends to either without mixing scales on one axis.
 _UNIX_EPOCH_MJD = 40587.0
 _SECONDS_PER_DAY = 86400.0
+#: ``UNIT`` of a time axis counted in seconds from the origin.
+_SECONDS_UNIT = "s"
+#: values an SDHDF timestamp field carries when it holds no time at all.
+_UNUSABLE_UTC = frozenset({"0", "none", "null"})
+#: True when the installed engine can write the seconds scale
+#: (``append_integrations(..., times_s=...)``, engine ADR-0011 §3). The file is
+#: what decides the unit; this only says whether the engine can honour it.
+_ENGINE_WRITES_SECONDS = (
+    "times_s" in inspect.signature(sdhdf_factory.append_integrations).parameters
+)
 
 #: the decimation-8 design's grid (centre MHz, width MHz): used when the
 #: observation metadata does not describe the band, so the axis is never made up
@@ -187,8 +206,72 @@ def _mark_calibration(path: str | Path, calibration: bool) -> None:
 
 
 def _mjd_of(unix_seconds: float) -> float:
-    """Convert a frame timestamp (UNIX seconds) to MJD."""
+    """Convert a frame timestamp (UNIX seconds) to MJD.
+
+    Only for a session file whose axis still declares ``UNIT = "d"``; a file
+    written by the current engine carries seconds from ``UTC_START`` (ADR-0011).
+    """
     return _UNIX_EPOCH_MJD + float(unix_seconds) / _SECONDS_PER_DAY
+
+
+def _unix_seconds_of(utc_text: str | None) -> float | None:
+    """UNIX seconds of an SDHDF UTC timestamp, or ``None`` when unusable."""
+    if not utc_text:
+        return None
+    text = utc_text.strip()
+    if not text or text.lower() in _UNUSABLE_UTC:
+        return None
+    try:
+        return _parse_dt(text).replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def _attribute_default(attribute: object) -> str | None:
+    """The ``default`` slot of an SDHDF triplet attribute, as text."""
+    if attribute is None:
+        return None
+    try:
+        raw = np.asarray(attribute)[0][2]
+    except (IndexError, TypeError):
+        return None
+    text = raw.decode() if isinstance(raw, bytes) else str(raw)
+    return text or None
+
+
+def _text_of(raw: object) -> str | None:
+    """An HDF5 fixed-width string cell as text (``None`` when empty)."""
+    if isinstance(raw, bytes):
+        return raw.decode(errors="replace")
+    text = str(raw)
+    return text or None
+
+
+def _time_facts(path: Path) -> tuple[str | None, str | None]:
+    """``(unit, UTC_START)`` the file itself declares for its time axis.
+
+    Read from the two places that define the axis — the ``UNIT`` attribute of
+    ``*/time`` and the ``primary_header`` row — so a session file written
+    before the seconds scale is recognised instead of being appended to in the
+    wrong unit, and a pass that adds to a session keeps the session's origin.
+    """
+    try:
+        with h5py.File(path, "r") as handle:
+            unit: str | None = None
+            for group in (_ASTRONOMY_DATA, _CALIBRATOR_DATA):
+                time_path = f"{_BAND}/{group}/time"
+                if time_path in handle:
+                    unit = _attribute_default(handle[time_path].attrs.get("UNIT")) or unit
+            start: str | None = None
+            if _PRIMARY_HEADER_PATH in handle:
+                row = handle[_PRIMARY_HEADER_PATH][:1]
+                if "UTC_START" in (row.dtype.names or ()):
+                    start = _text_of(row["UTC_START"][0])
+    except OSError:
+        return None, None
+    if _unix_seconds_of(start) is None:
+        return unit, None
+    return unit, start
 
 
 def _pass_kind(calibration_mode: str) -> PassKind:
@@ -290,6 +373,11 @@ class SdhdfRecordSink:
         self._chunks = 0
         self._initialized = False
         self._start: str | None = None
+        #: unit of the file's time axis (``s`` for seconds from ``UTC_START``,
+        #: ``d`` for the MJD days of a pre-revision session file) and the UNIX
+        #: seconds that unit counts from -- both read from the file itself
+        self._time_unit = _SECONDS_UNIT
+        self._time_origin = 0.0
         self._metadata: dict[str, object] | None = None
         #: product axis of the file, learned from the first frame (the frames
         #: are what actually arrived; ``self._products`` is what was declared)
@@ -381,8 +469,8 @@ class SdhdfRecordSink:
     def flush(self) -> None:
         """Append the frames received since the last flush, plus a history line.
 
-        Only the new frames are written: the waterfall, its MJD time axis and
-        its band grid grow *in place*, so a flush costs what it adds instead of
+        Only the new frames are written: the waterfall, its time axis and its
+        band grid grow *in place*, so a flush costs what it adds instead of
         rewriting the file recorded so far (engine ADR-0011). Measured on a
         70 MB session: ~660 ms to rewrite against ~1 ms to append one
         integration.
@@ -396,7 +484,7 @@ class SdhdfRecordSink:
             self._output,
             band=_BAND,
             payload=self._block(pending),
-            times_mjd=[_mjd_of(timestamp) for _acc, timestamp, _spectra in pending],
+            **self._time_axis_values(pending),
             frequencies_mhz=np.tile(self._frequency_axis(), (len(pending), 1)),
             data_group=self._data_group,
         )
@@ -413,6 +501,26 @@ class SdhdfRecordSink:
         self._last_flush = time.monotonic()
         if self._log is not None:
             self._log.info("flushed chunk %d (%d frames)", self._chunks, len(self._frames))
+
+    def _time_axis_values(
+        self, frames: list[tuple[int, float, np.ndarray]]
+    ) -> dict[str, list[float]]:
+        """The time of ``frames``, in the unit the file's axis declares.
+
+        Seconds since ``UTC_START`` for a file written by the current engine --
+        the scale that keeps a sub-second cadence strictly increasing -- and MJD
+        days for a session file that predates it, so an append never mixes two
+        units on one axis.
+        """
+        if self._time_unit != _SECONDS_UNIT:
+            return {"times_mjd": [_mjd_of(stamp) for _acc, stamp, _spectra in frames]}
+        if not _ENGINE_WRITES_SECONDS:
+            raise RuntimeError(
+                f"{self._output}: the time axis counts seconds since UTC_START, but "
+                f"the installed bingo-sdhdf {_distribution_version('bingo-sdhdf')} "
+                "predates that scale: upgrade the engine to append to this file"
+            )
+        return {"times_s": [float(stamp) - self._time_origin for _acc, stamp, _spectra in frames]}
 
     def _block(self, frames: list[tuple[int, float, np.ndarray]]) -> np.ndarray:
         """The frames as one waterfall block ``(n, products, channels, 1)``.
@@ -631,6 +739,17 @@ class SdhdfRecordSink:
             # the template does not name one, so the session start is the moment
             # this sink was built -- not the moment the first flush happened
             start = self._started_utc
+        elif _unix_seconds_of(start) is None:
+            # the time axis counts from this instant, so an unreadable one would
+            # leave the axis without an origin: the clock is the fact here
+            if self._log is not None:
+                message = (
+                    f"observation metadata declares UTC_START={start!r}, which is not "
+                    f"a timestamp: the session start ({self._started_utc}) is used, "
+                    "because the time axis counts from it"
+                )
+                self._log.warning(message)
+            start = self._started_utc
         observation["UTC_START"] = start
         self._start = start
         if self._output.is_file():
@@ -642,6 +761,7 @@ class SdhdfRecordSink:
             # leaves empty), and the rows that are there stay
             self._existing_rows = self._rows_in_file() if self._appending else 0
             self._initialized = True
+            self._adopt_time_axis(start)
             return
         observation["CALIBRATION_MODE"] = "ON" if self._calibration else "OFF"
         # the data dimensions this recording will produce, declared at creation:
@@ -660,6 +780,46 @@ class SdhdfRecordSink:
             ),
         )
         self._initialized = True
+        self._adopt_time_axis(start)
+
+    def _adopt_time_axis(self, fallback_start: str) -> None:
+        """Adopt the origin and the unit the file's time axis already carries.
+
+        The axis counts from the file's ``UTC_START``: a pass that adds to a
+        session must not re-base it on whatever the metadata of *this* pass
+        says, or the integrations written before and after would be measured
+        from two different instants. The unit is the file's too -- a session
+        file written before the seconds scale declares ``UNIT = "d"`` (MJD) --
+        and the engine capability decides whether that unit can be written at
+        all (see :meth:`_time_axis_values`).
+        """
+        unit, file_start = _time_facts(self._output)
+        if file_start is not None and file_start != fallback_start:
+            if self._log is not None:
+                message = (
+                    f"{self._output.name}: the session started at {file_start}, not "
+                    f"at {fallback_start}: the time axis keeps counting from the "
+                    "file's own UTC_START"
+                )
+                self._log.warning(message)
+            self._start = file_start
+        elif file_start is None:
+            # no origin a reader could resolve: stamp one (metadata only, the
+            # waterfall is not touched), so the axis stays self-describing
+            sdhdf_factory.default_appender().set_table_field(
+                self._output,
+                table_path=_PRIMARY_HEADER_PATH,
+                field="UTC_START",
+                value=self._start,
+            )
+            if self._log is not None and self._continuing:
+                message = (
+                    f"{self._output.name} had no readable UTC_START: stamped "
+                    f"{self._start} as the origin of its time axis"
+                )
+                self._log.warning(message)
+        self._time_unit = unit or (_SECONDS_UNIT if _ENGINE_WRITES_SECONDS else "d")
+        self._time_origin = _unix_seconds_of(self._start) or 0.0
 
     def _guard_existing_file(self) -> None:
         """Refuse to quietly overwrite a file the catalog already recorded.
