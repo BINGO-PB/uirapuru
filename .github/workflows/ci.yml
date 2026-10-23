@@ -7,26 +7,23 @@ on:
 
 # NOTE: `bingo-sdhdf` / `bingo-sdhdf-files` are git dependencies of the private
 # BINGO-PB/BINGO_SDHDF repository, so every job that syncs
-# `src/uirapuru_telescope` first loads a read-only SSH key from the
-# `SDHDF_DEPLOY_KEY` secret. Without it the sync fails with
-# `git@github.com: Permission denied (publickey)`.
+# `src/uirapuru_telescope` authenticates first through the local composite
+# action `.github/actions/engine-auth`.
 #
-# The secret is still MISSING because GitHub disabled *deploy keys* for the
-# BINGO-PB organization (`HTTP 422: Deploy keys are disabled for this
-# repository`), so the key cannot be registered the usual way. Any of these
-# unblocks CI, in order of preference:
-#   1. an org admin enables cross-repository Actions access (Organization
-#      settings -> Actions -> General -> Access), which lets this workflow's
-#      GITHUB_TOKEN read BINGO_SDHDF and needs no secret at all;
-#   2. an org admin enables deploy keys on BINGO_SDHDF (Settings -> Deploy
-#      keys), then `gh repo deploy-key add` + `gh secret set SDHDF_DEPLOY_KEY`;
-#   3. a user SSH key (`gh ssh-key add`) whose private half is stored as
-#      `SDHDF_DEPLOY_KEY` — works today, but the key is personal and therefore
-#      broader than a deploy key;
-#   4. a fine-grained PAT (contents: read on BINGO_SDHDF) stored as
-#      `SDHDF_TOKEN`, with `git config --global
-#      url."https://x-access-token:${SDHDF_TOKEN}@github.com/".insteadOf
-#      "https://github.com/"` and the sources switched to HTTPS.
+# A workflow's own `GITHUB_TOKEN` is scoped to this repository and cannot read
+# another private one (GitHub's documented way to get broader access is a
+# GitHub App or a PAT), so there is no org toggle that removes the credential.
+# The App route is the one that needs no per-repository key:
+#   1. create a GitHub App in BINGO-PB with **Contents: read-only** on
+#      BINGO_SDHDF, install it on BINGO_SDHDF, and store its id and key as the
+#      `ENGINE_APP_ID` / `ENGINE_APP_PRIVATE_KEY` secrets here;
+#   2. as a fallback, `SDHDF_DEPLOY_KEY` (an SSH key with read access) is loaded
+#      into the agent — a deploy key is the right shape, but GitHub disabled
+#      deploy keys for the organization (`HTTP 422: Deploy keys are disabled for
+#      this repository`), so today that input would have to be a user key.
+#
+# With neither secret the sync fails with a permission error naming the private
+# repository — loudly, never silently.
 #
 # All syncs use `--locked`: `uv.lock` is the single source of truth for the
 # versions CI installs, exactly like a developer's `uv sync`.
@@ -43,14 +40,11 @@ jobs:
           enable-cache: true
 
       - name: Authenticate to the private engine repository
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: ./.github/actions/engine-auth
         with:
+          app-id: ${{ secrets.ENGINE_APP_ID }}
+          app-private-key: ${{ secrets.ENGINE_APP_PRIVATE_KEY }}
           ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
-
-      - name: Trust github.com's host key
-        run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
 
       - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
@@ -93,14 +87,11 @@ jobs:
           enable-cache: true
 
       - name: Authenticate to the private engine repository
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: ./.github/actions/engine-auth
         with:
+          app-id: ${{ secrets.ENGINE_APP_ID }}
+          app-private-key: ${{ secrets.ENGINE_APP_PRIVATE_KEY }}
           ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
-
-      - name: Trust github.com's host key
-        run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
 
       - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
@@ -137,14 +128,11 @@ jobs:
           enable-cache: true
 
       - name: Authenticate to the private engine repository
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: ./.github/actions/engine-auth
         with:
+          app-id: ${{ secrets.ENGINE_APP_ID }}
+          app-private-key: ${{ secrets.ENGINE_APP_PRIVATE_KEY }}
           ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
-
-      - name: Trust github.com's host key
-        run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
 
       - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
@@ -245,14 +233,11 @@ jobs:
           enable-cache: true
 
       - name: Authenticate to the private engine repository
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: ./.github/actions/engine-auth
         with:
+          app-id: ${{ secrets.ENGINE_APP_ID }}
+          app-private-key: ${{ secrets.ENGINE_APP_PRIVATE_KEY }}
           ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
-
-      - name: Trust github.com's host key
-        run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
 
       - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
