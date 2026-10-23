@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual run: lets the credential wiring be re-validated without a new commit
+  # (`gh workflow run ci.yml --repo BINGO-PB/uirapuru --ref main`).
+  workflow_dispatch:
 
 # NOTE: `bingo-sdhdf` / `bingo-sdhdf-files` are git dependencies of the private
 # BINGO-PB/BINGO_SDHDF repository, so every job that syncs
