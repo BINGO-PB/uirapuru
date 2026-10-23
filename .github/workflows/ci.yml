@@ -6,10 +6,30 @@ on:
   pull_request:
 
 # NOTE: `bingo-sdhdf` / `bingo-sdhdf-files` are git dependencies of the private
-# BINGO-PB/BINGO_SDHDF repository. Before enabling this workflow, add a
-# read-only deploy key as the `SDHDF_DEPLOY_KEY` secret and uncomment the
-# "Configure SSH" step in the `lint` job (or switch both sources in
-# src/uirapuru_telescope/pyproject.toml to a public URL or a registry).
+# BINGO-PB/BINGO_SDHDF repository, so every job that syncs
+# `src/uirapuru_telescope` first loads a read-only SSH key from the
+# `SDHDF_DEPLOY_KEY` secret. Without it the sync fails with
+# `git@github.com: Permission denied (publickey)`.
+#
+# The secret is still MISSING because GitHub disabled *deploy keys* for the
+# BINGO-PB organization (`HTTP 422: Deploy keys are disabled for this
+# repository`), so the key cannot be registered the usual way. Any of these
+# unblocks CI, in order of preference:
+#   1. an org admin enables cross-repository Actions access (Organization
+#      settings -> Actions -> General -> Access), which lets this workflow's
+#      GITHUB_TOKEN read BINGO_SDHDF and needs no secret at all;
+#   2. an org admin enables deploy keys on BINGO_SDHDF (Settings -> Deploy
+#      keys), then `gh repo deploy-key add` + `gh secret set SDHDF_DEPLOY_KEY`;
+#   3. a user SSH key (`gh ssh-key add`) whose private half is stored as
+#      `SDHDF_DEPLOY_KEY` — works today, but the key is personal and therefore
+#      broader than a deploy key;
+#   4. a fine-grained PAT (contents: read on BINGO_SDHDF) stored as
+#      `SDHDF_TOKEN`, with `git config --global
+#      url."https://x-access-token:${SDHDF_TOKEN}@github.com/".insteadOf
+#      "https://github.com/"` and the sources switched to HTTPS.
+#
+# All syncs use `--locked`: `uv.lock` is the single source of truth for the
+# versions CI installs, exactly like a developer's `uv sync`.
 
 jobs:
   lint:
@@ -22,13 +42,19 @@ jobs:
         with:
           enable-cache: true
 
-      # - uses: webfactory/ssh-agent@v0.9.0
-      #   with:
-      #     ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
+      - name: Authenticate to the private engine repository
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
 
-      - name: Sync workspace
+      - name: Trust github.com's host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+
+      - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
-        run: uv sync --python 3.12
+        run: uv sync --locked --python 3.12
 
       - name: Lint + format (ruff)
         working-directory: src/uirapuru_telescope
@@ -66,9 +92,19 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Sync workspace
+      - name: Authenticate to the private engine repository
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
+
+      - name: Trust github.com's host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+
+      - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
-        run: uv sync --python ${{ matrix.python-version }}
+        run: uv sync --locked --python ${{ matrix.python-version }}
 
       - name: Test (acquire / control / record / orchestrator)
         working-directory: src/uirapuru_telescope
@@ -100,9 +136,19 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Sync workspace
+      - name: Authenticate to the private engine repository
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
+
+      - name: Trust github.com's host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+
+      - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
-        run: uv sync --python 3.12
+        run: uv sync --locked --python 3.12
 
       - name: Acquisition integration tests (PostgreSQL)
         working-directory: src/uirapuru_telescope
@@ -123,9 +169,9 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Sync project
+      - name: Sync project (locked)
         working-directory: src/uirapuru_catalog
-        run: uv sync --python 3.12
+        run: uv sync --locked --python 3.12
 
       - name: Lint + format (ruff)
         working-directory: src/uirapuru_catalog
@@ -177,7 +223,7 @@ jobs:
 
       - name: Sync project (with the PostgreSQL driver)
         working-directory: src/uirapuru_catalog
-        run: uv sync --python 3.12 --extra db
+        run: uv sync --locked --python 3.12 --extra db
 
       - name: Catalog on PostgreSQL
         working-directory: src/uirapuru_catalog
@@ -198,9 +244,19 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Sync workspace
+      - name: Authenticate to the private engine repository
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SDHDF_DEPLOY_KEY }}
+
+      - name: Trust github.com's host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+
+      - name: Sync workspace (locked)
         working-directory: src/uirapuru_telescope
-        run: uv sync --python 3.12
+        run: uv sync --locked --python 3.12
 
       - name: Guard
         working-directory: src/uirapuru_telescope
