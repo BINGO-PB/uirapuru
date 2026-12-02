@@ -1,0 +1,138 @@
+# =============================================================================
+# build.conf.yaml — Configuração de compilação de bitstreams
+# =============================================================================
+#
+# Este arquivo configura os parâmetros para a compilação de designs FPGA
+# usando o toolflow mlib_devel (Vivado/MATLAB).
+#
+# Será lido por `make fpg_build` e scripts de suporte em scripts/build_*.py
+
+# --- Ambiente Xilinx Vivado ---
+xilinx:
+  # Caminho para a instalação do Vivado (usado em bingo_01)
+  path: /opt/Xilinx/Vivado/2019.1
+  
+  # Variável de ambiente requerida
+  env_var: XILINX_PATH
+
+# --- MATLAB/Simulink ---
+matlab:
+  # Caminho para a instalação do MATLAB (usado em bingo_01)
+  path: /opt/MATLAB/R2018a
+  
+  # Variável de ambiente requerida
+  env_var: MATLAB_PATH
+
+# --- Plataforma ---
+platform:
+  # Plataforma-alvo (lin64 para Linux 64-bit)
+  name: lin64
+  
+  # Variável de ambiente requerida
+  env_var: PLATFORM
+
+# --- JASPER Backend ---
+jasper:
+  # Backend para compilação (vivado para SKARAB)
+  backend: vivado
+  
+  # Variável de ambiente requerida
+  env_var: JASPER_BACKEND
+
+# --- LD_PRELOAD (para compatibilidade de bibliotecas) ---
+ld_preload:
+  # Bibliotecas para pré-carregar (comma-separated)
+  libs:
+    - /usr/lib/x86_64-linux-gnu/libexpat.so
+  
+  # Variável de ambiente requerida
+  env_var: LD_PRELOAD
+
+# --- Padrões de compilação ---
+compilation:
+  # Número de CPUs para compilação paralela (padrão: 8)
+  ncpu: 8
+  
+  # Estratégia de síntese (Vivado)
+  # Opções: Flow_AreaOptimized_high, Flow_AreaOptimized_medium, Flow_RuntimeOptimized, etc.
+  synth_strat: Flow_RuntimeOptimized
+  
+  # Ponto de início da síntese
+  # Opções: Flow_RuntimeOptimized, etc.
+  synth_start: Flow_RuntimeOptimized
+  
+  # Estratégia de implementação (Vivado)
+  # Opções: Performance_Explore, Performance_ExplorePostRoutePhysOpt, etc.
+  impl_strat: Performance_Explore
+  
+  # Ponto de início da implementação
+  impl_start: Performance_Explore
+
+# --- Designs disponíveis ---
+designs:
+  
+  # Design 1k
+  - name: uirapuru_decimation8_1k
+    slx: pipelines/slx/uirapuru_decimation8.slx
+    description: "1024 canais, 1 band, build de referência validado"
+    enabled: true
+  
+  # Design 4k v1
+  - name: inpe_decimation8_4k_v1
+    slx: pipelines/slx/inpe_decimation8_4k_v1.slx
+    description: "4096 canais, 1 band, v1 validada"
+    enabled: true
+  
+  # Design 4k v2
+  - name: inpe_decimation8_4k_v2
+    slx: pipelines/slx/inpe_decimation8_4k_v2_spead.slx
+    description: "4096 canais, 1 band, v2 (SPEAD melhorado)"
+    enabled: true
+  
+  # Design 4k v4 (dual ADC pair)
+  - name: inpe_decimation8_4k_v4
+    slx: pipelines/slx/inpe_decimation8_4k_v4.slx
+    description: "4096 canais, 2 bands (ADC pair 0+1, ADC pair 2+3)"
+    enabled: true
+  
+  # Design BINGO 16k (dual-pol)
+  - name: bingo_dec16_32k
+    slx: pipelines/slx/bingo_dec16_32k.slx
+    description: "32768 canais, 2 pols, design experimental"
+    enabled: false
+
+# --- Diretórios de saída ---
+output:
+  # Diretório para artefatos de build (temporário durante compilação)
+  build_dir: pipelines/build
+  
+  # Diretório para bitstreams finais
+  fpg_dir: pipelines/fpg
+  
+  # Diretório para scripts Python gerados
+  python_dir: pipelines/python
+  
+  # Diretório para documentação YAML
+  yaml_dir: pipelines/yaml
+
+# --- Pós-processamento ---
+postprocess:
+  # Gerar documentação YAML automáticamente após build
+  generate_yaml: true
+  
+  # Gerar script Python automáticamente após build
+  generate_python: true
+  
+  # Validar os arquivos gerados contra constraints conhecidos
+  validate: true
+
+# --- Logging e Relatórios ---
+logging:
+  # Nível de verbosidade (trace, debug, info, warn, error)
+  level: info
+  
+  # Manter logs de build
+  keep_logs: true
+  
+  # Diretório para logs
+  log_dir: pipelines/build/logs
