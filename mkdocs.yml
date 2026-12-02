@@ -64,8 +64,10 @@ nav:
   - Introduction: index.md
   - Installation: installation.md
   - Quick Start: quickstart.md
+  - Development: development.md
   - How-tos:
       - howtos/index.md
+      - Build de bitstreams: howtos/build-bitstreams.md
       - Control plane: howtos/control-plane-quickstart.md
       - Sessão de aquisição: howtos/acquisition-session.md
       - Teste do stream UDP: howtos/udp-stream-test.md
@@ -81,8 +83,13 @@ nav:
       - ADR-0010 SPEAD acquisition path: adr/0010-spead-acquisition-path.md
       - ADR-0011 Catalog data model: adr/0011-catalog-data-model.md
       - ADR-0012 SDHDF metadata contract: adr/0012-sdhdf-metadata-contract.md
+      - ADR-0013 Medida composta e portas: adr/0013-composite-measurement.md
+      - ADR-0014 Um catálogo para o ecossistema: adr/0014-unified-catalog-data-model.md
   - Plans:
       - Estado do ecossistema de controle: plans/uirapuru_control_status.md
       - Controle da SKARAB (fases): plans/skarab_control.md
       - Notebook E2E: plans/e2e_notebook.md
       - Campo na bingo-02: plans/bingo02-field-deployment.md
+      - Template - Work in Progress: plans/TEMPLATE-work-in-progress.md
+      - Example — Bitstream Testing: plans/example-bitstream-testing.md
+      - Example — Infrastructure Refactor: plans/example-infrastructure-refactor.md
