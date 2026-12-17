@@ -41,6 +41,14 @@ class SchedulerConfig(_FrozenModel):
 
     poll_interval_s: float = 0.5
     stop_timeout_s: float = 30.0
+    #: Seconds the orchestrator may take to finish after SIGTERM (passed to it
+    #: as ``--stop-grace``; the orchestrator's own default is 120 s). It has to
+    #: stay UNDER ``stop_timeout_s`` -- the control's patience -- and it is what
+    #: bounds the recorder's ``close``, which rewrites the whole SDHDF twice
+    #: (~20 s/GB measured on these disks). A 4k file of 24 h is ~5.7 GB, whose
+    #: close runs at ~113 s: the 120 s default has no margin there, which is why
+    #: this is settable instead of baked into the orchestrator.
+    orchestrator_stop_grace_s: float = 120.0
     max_restarts: int = 3
     restart_backoff_s: float = 5.0
 

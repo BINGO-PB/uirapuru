@@ -16,7 +16,11 @@ from uirapuru_record.frame import unpack_frame
 from uirapuru_record.ports.receiver import Frame
 
 _DEFAULT_BUFFER = 1 << 26
-_RECV_SIZE = 65536
+#: A 4k frame is 28 + 4 products x 4096 channels x 4 B = 65 564 B, and a recv
+#: buffer of 65 536 B (the UDP maximum) clips it by 28 B -- the truncated
+#: datagram then fails ``unpack_frame`` and is dropped as «not a frame», which
+#: is how a 4096-channel session recorded 0 frames on 2026-10-08.
+_RECV_SIZE = 1 << 20  # 1 MiB
 _TIMEOUT = 0.2
 
 
@@ -29,6 +33,14 @@ class UnixStreamReceiver:
 
     def open(self, host: str, port: int, buffer_size: int) -> None:
         self._path = str(host)  # for the unix transport, host is a path
+        # a stale socket file left by a previous, crashed recorder makes this
+        # bind fail with ``EADDRINUSE`` -- and, because the file is never
+        # removed, every restart fails the same way. Measured on the 24 h run of
+        # 2026-10-09: one OOM death of the recorder turned into an unrecoverable
+        # run. The recorder owns this path, so remove any leftover before
+        # binding (the analogous cleanup on close is below).
+        if os.path.exists(self._path):
+            os.unlink(self._path)
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, buffer_size)
         self._sock.bind(self._path)

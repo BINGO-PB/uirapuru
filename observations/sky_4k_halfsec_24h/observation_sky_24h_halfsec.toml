@@ -1,0 +1,174 @@
+# Unified observation configuration: the SINGLE SOURCE OF TRUTH of a session.
+# Parsed by uirapuru_control.domain.plan.load_observation_plan.
+#
+# Campanha `sky_4k_halfsec_24h`: 24 h contínuas de céu (86 400 s) com o design
+# de 4096 canais e **integração de 0,5 s** (acc_len 45776), as DUAS polarizações
+# de volta — canal 0 = H -> `xx`, canal 1 = V -> `yy` (a topologia da janela de
+# 2026-10-08). Reusa a referência fria `term_xy_15min` já medida; só a janela de
+# céu é refeita.
+#
+# Por que esta janela existe: a 24 h de 2026-10-08 (`sky_24h_4k`) morreu às
+# ~18,3 h com o recorder morto pelo OOM killer (12,5 GB de RSS) — o gravador
+# antigo relia e reescrevia o arquivo INTEIRO a cada dump. O gravador agora é
+# **incremental** (só acrescenta os quadros novos), então os dumps regulares
+# (``[record] flush_seconds``) são baratos e a memória fica limitada pelo
+# intervalo de flush, não pela duração da sessão.
+#
+# `upload_fpg = false`: o design 4k de 2026-10-07 é o que já está na placa. Uma
+# janela de 24 h não deve ter um bitstream programado sob ela.
+#
+# Tamanho: 86 400 s a ~2 amostras/s (0,5 s) -> ~172 800 amostras de 65 536 B
+# ~= 11,3 GB. Com escrita incremental o custo por dump é O(quadros novos): 300 s
+# de flush reescrevem só ~600 linhas cada, não o arquivo.
+
+version = "1.0"
+
+# --- session (um SDHDF para esta parte) --------------------------------------
+[session]
+name = "sky_24h_halfsec"
+output_dir = "observations/sky_4k_halfsec_24h/products"
+
+# --- acquisition: o que este run decide --------------------------------------
+[acquisition]
+device_profile = "sky_4k_halfsec"        # <device_profile>.config.yaml
+device = "skarab_01"                     # nome lógico (metadados e logs)
+source = "spead"                         # a placa emite o stream INAF SPEAD
+# unix, NÃO udp: o frame de uma integração 4k é 28 + 4 x 4096 x 4 = 65 564 B,
+# acima do máximo de um datagrama UDP (65 507 B). O SPEAD da placa continua
+# sendo UDP (8288 B por datagrama na 8512); isto é só o hop local
+# receptor -> gravador, na mesma máquina.
+stream_transport = "unix"
+unix_socket = "/tmp/uirapuru_sky_24h_halfsec.sock"
+# dest_ip: a máquina que roda uirapuru-acquire, na rede 40GbE
+spead_host = "10.10.20.1"
+# dest_port: a porta que o receptor abre, escrita nos registradores do design
+spead_port = 8512
+# false: o design 4k de 2026-10-07 já está carregado
+upload_fpg = false
+# Os quatro produtos do payload item 0x1800. Com as duas polarizações no céu,
+# `xx` e `yy` são as autocorrelações de H e de V e `re_xy`/`im_xy` são os
+# produtos cruzados H x V*.
+payload_products = ["xx", "yy", "re_xy", "im_xy"]
+
+# --- control plane runtime ---------------------------------------------------
+[control]
+verbose = false
+state_path = "data/control_state.json"
+log_dir = "/tmp/uirapuru_logs"
+
+[scheduler]
+poll_interval_s = 0.5
+# paciência do CONTROL depois do SIGTERM; tem de ficar acima da carência do
+# orquestrador. Com o gravador incremental o `close` NÃO reescreve mais o
+# arquivo (só carimba as tabelas de fechamento), então não precisa dos 600 s
+# que a janela de 1 s pedia.
+stop_timeout_s = 300.0
+# carência do ORQUESTRADOR (o `--stop-grace`). O close incremental é rápido;
+# 120 s dá folga larga sobre um arquivo de 11 GB.
+orchestrator_stop_grace_s = 120.0
+max_restarts = 3
+restart_backoff_s = 5.0
+
+# --- como o recorder persiste o waterfall ------------------------------------
+[record]
+# Um dump a cada 300 s: o arquivo cresce e pode ser inspecionado durante a
+# janela. Com a escrita incremental, cada dump acrescenta só os ~600 quadros
+# novos (não relê o que já está no disco).
+flush_seconds = 300.0
+
+[metrics]
+host = "127.0.0.1"
+port = 9100
+
+[telemetry]
+kind = "unix"
+socket_path = "/tmp/uirapuru_sky_24h_halfsec_telemetry.sock"
+
+# --- onde o software da placa roda -------------------------------------------
+[launcher]
+kind = "local"
+profile_dir = "observations/sky_4k_halfsec_24h"
+
+# --- como o control plane fala o contrato de campo da SKARAB ------------------
+[skarab]
+script = "pipelines/python/uirapuru_decimation8_4k.py"
+python = "/share/uirapuru/venvs/casperfpga27/bin/python"
+payload = "observations/sky_4k_halfsec_24h/sky_4k_halfsec.config.yaml"
+timeout_s = 300.0
+
+# --- a série observada (uma parte = uma carga) -------------------------------
+[[observations]]
+id = "01"
+name = "sky_24h_halfsec"
+mode = "sky"                          # sky -> astronomy_data
+# 24 h de integrações de 0,5 s (acc_len 45776 no perfil): ~172 800 amostras
+duration_s = 86400.0
+description = "24 h continuous drift scan, 4096 channels, 0.5 s integrations, both ADC channels on the sky with one polarisation each (H on channel 0, V on channel 1)"
+
+[observations.mezzanine]
+decimation = 8
+integration = 0.5                     # 0,5 s (acc_len 45776, 45776 x 4096 / 375e6)
+n_fft = 4096                          # nº de canais de um dump = FFT do design 4k
+
+[[observations.channels]]
+id = "01"
+centre_frequency_mhz = 1120.0         # centro do DDC do design
+bandwidth_mhz = 0.091552734375        # 375 MHz / 4096 canais
+
+# --- SDHDF metadata that cannot be derived from the observations --------------
+[metadata.project]
+REAL_USER = "Luciano Barosi"
+PROJECT_NAME = "Uirapuru First Light"
+PROJECT_PI = "BINGO Collaboration"
+
+[metadata.observation]
+OBSERVER = "lbarosi"
+OBSERVATION_TYPE = "DRIFT-SCAN"
+INSTRUMENT = "UIRAPURU"
+RECEIVER = "UIRAPURU_REC_01"
+TELESCOPE = "UIRAPURU"
+PROJECT_ID = "BS-001"
+PROJECT_DESCRIPTION = "24 h continuous drift scan, 4096 channels, 0.5 s integrations, both ADC channels on the sky with one polarisation each (H on channel 0, V on channel 1, hybrid removed)"
+NUMBER_OF_BEAMS = 1
+
+[metadata.instrument]
+NAME = "backend-01"
+MODEL = "Skarab"
+CONNECTION_TYPE = "40GbE"
+BITSTREAM_NAME = "inpe_decimation8_4k_v1_2026-10-07_1946.fpg"
+BITSTREAM_HASH = "acfc0edf265a4fb8f72852cc76184103009797f5241b4571fbf760d93d74158a"
+FFT_LENGTH = 4096                     # canais espectrais da FFT do design
+CHANNEL_BANDWIDTH = 91552.734375      # Hz: 375 MHz / 4096 canais
+
+[metadata.receiver]
+RECEIVER_NAME = "UIRAPURU_REC_01"
+# As DUAS polarizações estão ligadas, uma por canal do ADC (canal 0 = H, canal
+# 1 = V); o híbrido de 4 portas e a sua terminação saíram. Os quatro produtos do
+# payload são H x H*, V x V*, Re(H x V*) e Im(H x V*).
+NUMBER_OF_FEEDS = 1
+NUMBER_OF_POLARISATIONS = 2
+DIAGRAM_FILE = "UIRAPURU_REC_01_dual_pol.mmd"
+DIAGRAM_HASH = "7b1562b72a9a0267598d36601be351308e44b9e648efbeda8447e9e37a443b2b"
+
+[metadata.telescope]
+TELESCOPE_TYPE = "transit"
+
+[metadata.beam]
+LABEL = "beam_0"
+ALT = 0.0
+AZ = 0.0
+
+[metadata.band]
+LABEL = "band"                        # |S4: "band_0" não cabe
+CENTRE_FREQUENCY = 1120.0             # MHz: o LO do DDC (o notch do espectro)
+LOW_FREQUENCY = 932.5                 # 1120 - 187,5 (375 MHz / 4096 canais)
+HIGH_FREQUENCY = 1307.5
+NUMBER_OF_CHANNELS = 4096
+# Dimension 1 de `data` é o eixo PRODUCT_TYPE do schema, dimensionado por este
+# campo: o backend entrega os quatro produtos do payload item 0x1800 (xx, yy,
+# re_xy, im_xy) e todos são gravados.
+NUMBER_OF_POLARISATIONS = 4
+CHANNEL_WIDTH = 91.552734375          # kHz, unidade declarada pelo schema
+# 0,5 s: acc_len 45776 (45776 x 4096 / 375e6 = 0,49999 s). O INTEGRATION_TIME
+# gravado no header vem do relógio da sessão (medido).
+REQUESTED_INTEGRATION_TIME = 0.5      # s

@@ -50,6 +50,7 @@ def payload_sections(spec: AcquisitionSpec) -> dict[str, dict[str, object]]:
             "nchannels": spec.nchannels,
             "duration": spec.duration_s,
             "flush_interval": spec.flush_interval,
+            "flush_seconds": spec.flush_seconds,
             "compression": spec.compression,
         },
     }
@@ -106,6 +107,8 @@ def build_record_args(
     args += ["--nchannels", str(spec.nchannels)]
     if spec.flush_interval is not None:
         args += ["--flush-interval", str(spec.flush_interval)]
+    if spec.flush_seconds is not None:
+        args += ["--flush-seconds", str(spec.flush_seconds)]
     if spec.compression:
         args += ["--compression", spec.compression]
     # the catalog names the board after its ``backend`` inventory row: without
@@ -175,6 +178,13 @@ def build_orchestrator_args(
     args += ["--payload-products", ",".join(spec.payload_products)]
     if spec.flush_interval is not None:
         args += ["--flush-interval", str(spec.flush_interval)]
+    if spec.flush_seconds is not None:
+        args += ["--flush-seconds", str(spec.flush_seconds)]
+    # how long the orchestrator may spend closing the file has to reach it: only
+    # the plan knows how big the file will be, and a grace that is too small
+    # kills the close (empty UTC_END, run out of the catalog)
+    if spec.stop_grace_s is not None:
+        args += ["--stop-grace", str(spec.stop_grace_s)]
     if spec.compression:
         args += ["--compression", spec.compression]
     if db_url:

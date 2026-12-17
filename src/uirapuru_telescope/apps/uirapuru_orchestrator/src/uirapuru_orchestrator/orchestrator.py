@@ -9,7 +9,15 @@ order. Two topologies:
 
 Startup follows the data flow (each consumer binds before its producer starts);
 teardown is the reverse so the recorder is the last one standing and can
-finalize the SDHDF file.
+finalize the SDHDF file. That last step is not instant and it scales with the
+file: ``SdhdfRecordSink.close`` rewrites the whole document twice (the last
+flush, then the closing metadata), so a 900 MB session needs ~18 s and a 3 GB
+one needs ~60 s on the bingo-02 disks. The grace the orchestrator gives a child
+between ``SIGTERM`` and ``SIGKILL`` is therefore a real budget
+(:data:`STOP_GRACE_S`), not a formality: cutting it short leaves a file that
+validates but whose closing metadata (``UTC_END``,
+``NUMBER_OF_INTEGRATIONS``, ``software_versions``) is empty and whose run never
+reaches the catalog.
 
 # BINGO Collaboration
 # @BINGO-PB
@@ -23,6 +31,14 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from threading import Event
+
+#: Seconds a child gets to honour ``SIGTERM`` before it is killed. The recorder
+#: is the reason for the size: closing a session rewrites the SDHDF twice, and
+#: measured on the bingo-02 disks that is ~20 s per GB (0.6 s read + 8.5 s
+#: write per pass on a 900 MB file, 2026-09-21). It has to stay *below* the
+#: control plane's ``scheduler.stop_timeout_s``, which is what the control
+#: gives the orchestrator itself to finish.
+STOP_GRACE_S: float = 120.0
 
 
 @dataclass
@@ -43,6 +59,10 @@ class Orchestrator:
     spead_port: int = 0
     #: how long a consumer may take to bind before the chain gives up
     startup_timeout_s: float = 30.0
+    #: how long a child may take to honour SIGTERM before it is killed. The
+    #: recorder is the child that matters (see :data:`STOP_GRACE_S`): its close
+    #: rewrites the whole SDHDF, so this has to cover that file-sized work.
+    stop_grace_s: float = STOP_GRACE_S
     processes: list[tuple[str, subprocess.Popen]] = field(default_factory=list, init=False)
 
     def _chain(self) -> list[tuple[str, list[str], int]]:
@@ -133,12 +153,18 @@ class Orchestrator:
             time.sleep(0.05)
         return False
 
-    @staticmethod
-    def _terminate(process: subprocess.Popen) -> None:
+    def _terminate(self, process: subprocess.Popen) -> None:
+        """Ask a child to stop, then insist once :attr:`stop_grace_s` is over.
+
+        The grace is not a formality for the recorder: it is the time the
+        closing rewrite of the SDHDF takes, and a file that is killed in the
+        middle of it keeps its integrations but loses ``UTC_END``, the
+        integration count and the catalog registration.
+        """
         if process.poll() is None:
             process.send_signal(signal.SIGTERM)
         try:
-            process.wait(timeout=10)
+            process.wait(timeout=self.stop_grace_s)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()

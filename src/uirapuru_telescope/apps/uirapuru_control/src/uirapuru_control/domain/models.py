@@ -75,8 +75,23 @@ class ObservationRequest(_FrozenModel):
     #: words as they arrive instead of one product of every channel
     payload_products: tuple[str, ...] = ("xx", "yy", "re_xy", "im_xy")
     transport: Literal["udp", "unix"] = "udp"
+    #: Unix datagram path the receiver forwards frames to when
+    #: ``transport = "unix"`` (the recorder binds it). An empty path is not a
+    #: «no socket»: it makes the receiver ``connect("")``, which the kernel
+    #: rejects with ``EINVAL`` -- so it has to travel the whole way, from the
+    #: plan's ``[acquisition] unix_socket`` to the children's argv.
+    unix_socket: str = ""
     compression: str | None = None
     flush_interval: int | None = Field(default=None, ge=1)
+    #: Seconds between dumps (the recorder's ``--flush-seconds``): what makes the
+    #: integrations already received visible in the SDHDF file while it grows.
+    #: ``None`` leaves the recorder's own default in charge.
+    flush_seconds: float | None = Field(default=None, gt=0.0)
+    #: Seconds the orchestrator may take to finish after SIGTERM before it is
+    #: killed. It bounds the recorder's ``close``, which rewrites the whole
+    #: SDHDF twice (~20 s/GB measured): a 4k file of 24 h is ~5.7 GB. ``None``
+    #: leaves the orchestrator's own default in charge.
+    stop_grace_s: float | None = Field(default=None, ge=1.0)
     #: catalog name of the board this observation drives (the plan's
     #: ``[acquisition] device``): the recording client links the run to that
     #: inventory row, so the file answers *which board* produced it
@@ -211,6 +226,8 @@ class AcquisitionSpec(_FrozenModel):
     nchannels: int = Field(default=1024, ge=1)
     duration_s: float = Field(default=0.0, ge=0.0)
     flush_interval: int | None = Field(default=None, ge=1)
+    flush_seconds: float | None = Field(default=None, gt=0.0)
+    stop_grace_s: float | None = Field(default=None, ge=1.0)
     compression: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -248,9 +265,12 @@ def build_acquisition_spec(
         upload_fpg=request.upload_fpg,
         payload_products=tuple(request.payload_products),
         transport=request.transport,
+        unix_socket=request.unix_socket,
         nchannels=request.nchannels,
         duration_s=request.duration_s,
         flush_interval=request.flush_interval,
+        flush_seconds=request.flush_seconds,
+        stop_grace_s=request.stop_grace_s,
         compression=request.compression,
         metadata=dict(metadata) if metadata is not None else dict(request.metadata),
     )

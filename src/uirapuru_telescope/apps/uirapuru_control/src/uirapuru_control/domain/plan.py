@@ -107,7 +107,11 @@ class Mezzanine(_FrozenModel):
     """Spectrometer mezzanine settings of one observation."""
 
     decimation: int = Field(default=8, ge=1)
-    integration: int = Field(default=1, ge=1)
+    #: requested integration time in seconds. The cadence itself is hardware
+    #: (``acc_len`` x ``n_fft`` / FFT clock in the profile); this is the value
+    #: the observation *asks* for, recorded in the metadata. Sub-second
+    #: integrations (0.5 s) are allowed, so it is a float.
+    integration: float = Field(default=1.0, gt=0.0)
     n_fft: int = Field(default=4096, ge=1)
 
 
@@ -117,6 +121,21 @@ class Channel(_FrozenModel):
     id: str = ""
     centre_frequency_mhz: float | None = Field(default=None, ge=0.0)
     bandwidth_mhz: float | None = Field(default=None, ge=0.0)
+
+
+class Record(_FrozenModel):
+    """How the recorder persists the waterfall -- the flush cadence.
+
+    A dump (a *flush*) is what makes the integrations already received visible
+    in the SDHDF file, so the operator can watch a long session grow. The
+    streaming recorder appends only the new rows, so a dump is cheap and this
+    cadence can be small without the O(N^2) cost of the old whole-file rewrite.
+    """
+
+    #: seconds between dumps; ``None`` disables the time trigger
+    flush_seconds: float | None = Field(default=300.0, gt=0.0)
+    #: frames between dumps; ``None`` disables the count trigger
+    flush_interval: int | None = Field(default=None, ge=1)
 
 
 class Observation(_FrozenModel):
@@ -149,6 +168,7 @@ class ObservationPlan(_FrozenModel):
     acquisition: Acquisition = Field(default_factory=Acquisition)
     control: ControlConfig = Field(default_factory=ControlConfig)
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
+    record: Record = Field(default_factory=Record)
     launcher: LauncherConfig = Field(default_factory=LauncherConfig)
     metrics: MetricsConfig = Field(default_factory=MetricsConfig)
     telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
@@ -177,6 +197,7 @@ _PLAN_SECTIONS = (
     "acquisition",
     "control",
     "scheduler",
+    "record",
     "launcher",
     "metrics",
     "telemetry",
@@ -226,6 +247,7 @@ def parse_observation_plan(raw: Mapping[str, Any]) -> ObservationPlan:
         "acquisition": raw.get("acquisition", {}),
         "control": raw.get("control", {}),
         "scheduler": raw.get("scheduler", {}),
+        "record": raw.get("record", {}),
         "launcher": raw.get("launcher", {}),
         "metrics": raw.get("metrics", {}),
         "telemetry": raw.get("telemetry", {}),
@@ -243,6 +265,13 @@ def build_observation_requests(plan: ObservationPlan) -> list[ObservationRequest
     The hardware is **not** resolved here: ``request.skarab`` carries only the
     device-profile name, and the profile YAML on the acquisition machine fills
     the FPG and the registers when the run is launched.
+
+    The channel count *is* resolved here: ``mezzanine.n_fft`` is the length of
+    the design's FFT, i.e. the number of channels one dump carries, and it has
+    to reach the receiver and the recorder as ``nchannels`` (they zero-pad to
+    it and size the SDHDF ``data`` axis by it). A design of 1024 channels
+    (``uirapuru_decimation8_1k``) runs the chain at 1024 and the 4k design at
+    4096, from the same plan field.
     """
     requests: list[ObservationRequest] = []
     acquisition = plan.acquisition
@@ -262,12 +291,21 @@ def build_observation_requests(plan: ObservationPlan) -> list[ObservationRequest
             name=obs.name or f"obs-{obs.id}",
             utc_start=obs.start_date,
             duration_s=obs.duration_s,
+            # the design's FFT length is the channel count of one dump: it
+            # travels to the receiver and the recorder as ``nchannels``
+            nchannels=obs.mezzanine.n_fft,
             mode=acquisition.source,
             spead_host=acquisition.spead_host,
             spead_port=acquisition.spead_port,
             upload_fpg=acquisition.upload_fpg,
             payload_products=tuple(acquisition.payload_products),
             transport=acquisition.stream_transport,
+            unix_socket=acquisition.unix_socket,
+            # the supervision policy travels with the run: the grace the
+            # orchestrator gets is what bounds the recorder's close
+            stop_grace_s=plan.scheduler.orchestrator_stop_grace_s,
+            flush_interval=plan.record.flush_interval,
+            flush_seconds=plan.record.flush_seconds,
             calibration_mode=obs.mode,
             # the catalog names the board after the ``backend`` inventory row,
             # which is what ``[acquisition] device`` identifies

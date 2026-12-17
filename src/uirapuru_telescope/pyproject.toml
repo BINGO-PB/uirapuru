@@ -35,9 +35,24 @@ dev = [
     "pyyaml>=6",
     # waterfall plots in the notebooks
     "matplotlib>=3.8",
+    # interactive waterfalls and diagnostics in the analysis notebook
+    # (`holoviews` brings bokeh, panel, pandas and colorcet with it)
+    "holoviews>=1.19",
+    # large waterfalls rendered at the plot's own resolution instead of being
+    # binned up front: `holoviews` rasterizes through datashader
+    "datashader>=0.16",
+    # and the cube is read from the HDF5 in chunks on demand, not all at once
+    # (datashader 0.19 no longer pulls dask in by itself)
+    "dask[array]>=2024.1",
+    # bandpass baseline in that same notebook: ArPLS
+    "pybaselines>=1.1",
     # run the notebooks at the repository root (`notebooks/*.ipynb`): the
     # kernel has to be this project's environment, the notebooks find it
     "ipykernel>=6.29",
+    # and the bokeh/panel side of it: without `jupyter_bokeh` the bokeh
+    # extension is not loaded and the interactive panels (the waterfall of the
+    # analysis notebook) fall back to a static embed
+    "jupyter_bokeh>=4.0",
     # the acquisition E2E registers the session in the catalog (PostgreSQL)
     "bingo-sdhdf-files[db]",
 ]

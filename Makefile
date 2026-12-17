@@ -19,6 +19,7 @@
 #      mk/common.mk        caminhos, ferramentas, parâmetros, guard de encoding
 #      mk/repositories.mk  clone/atualização dos repositórios Peralex
 #      mk/venv.mk          venv python2.7, progska e tarefas do ambiente
+#      mk/build.mk         compilação de bitstreams (.fpg) com mlib_devel/Vivado
 #      mk/docs.mk          versões da SKARAB e documentação de registradores
 #      mk/pipeline.mk      pipeline de aquisição (pipelines/)
 #      mk/session.mk       sessão automatizada (monitor + aquisição + relatório)
@@ -34,6 +35,7 @@ ROOT := $(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)))))
 include $(ROOT)/mk/common.mk
 include $(ROOT)/mk/repositories.mk
 include $(ROOT)/mk/venv.mk
+include $(ROOT)/mk/build.mk
 include $(ROOT)/mk/docs.mk
 include $(ROOT)/mk/pipeline.mk
 include $(ROOT)/mk/session.mk

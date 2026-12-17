@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 
-from uirapuru_orchestrator.orchestrator import Orchestrator
+from uirapuru_orchestrator.orchestrator import STOP_GRACE_S, Orchestrator
 
 # children are launched as installed modules (uv workspace members).
 # ``uirapuru_acquire`` is the Python 3 SPEAD receiver; the SKARAB control app is
@@ -169,6 +169,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Record: flush + history line every N frames",
     )
+    parser.add_argument(
+        "--flush-seconds",
+        type=float,
+        default=None,
+        help="Record: flush + history line every N seconds",
+    )
     parser.add_argument("--compression", default=None, help="SDHDF data filter, e.g. gzip")
     parser.add_argument(
         "--startup-timeout",
@@ -179,6 +185,18 @@ def build_parser() -> argparse.ArgumentParser:
             "up: the recorder builds the catalog link and creates the SDHDF file "
             "before it listens, and starting the board earlier would drop those "
             "frames"
+        ),
+    )
+    parser.add_argument(
+        "--stop-grace",
+        type=float,
+        default=STOP_GRACE_S,
+        help=(
+            "Seconds a child gets to honour SIGTERM before it is killed. The "
+            "recorder needs it to close the SDHDF (its close rewrites the whole "
+            "file twice, ~20 s per GB measured), so a value too small leaves the "
+            "closing metadata empty and the run out of the catalog. Keep it below "
+            "the control plane's scheduler.stop_timeout_s"
         ),
     )
     return parser
@@ -227,6 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     record_cmd += ["--payload-products", args.payload_products]
     if args.flush_interval:
         record_cmd += ["--flush-interval", str(args.flush_interval)]
+    if args.flush_seconds:
+        record_cmd += ["--flush-seconds", str(args.flush_seconds)]
     if args.compression:
         record_cmd += ["--compression", args.compression]
     if args.db_url and not args.no_register:
@@ -341,6 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         bind_port=0 if args.transport == "unix" else args.bind_port,
         spead_port=args.spead_port if args.mode == "spead" else 0,
         startup_timeout_s=args.startup_timeout,
+        stop_grace_s=args.stop_grace,
     )
     return orchestrator.run(duration=args.duration + 2.0, stop_event=stop_event)
 
