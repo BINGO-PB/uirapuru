@@ -142,7 +142,7 @@ wheels = [
 [[package]]
 name = "bingo-sdhdf"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git#d7cf843b1d66953ff7fa2a356457993317ba95ef" }
+source = { git = "https://github.com/BINGO-PB/BINGO_SDHDF.git#bf333545153ba15f756d3c1c414d6ea84d4e97f4" }
 dependencies = [
     { name = "h5py" },
     { name = "pydantic" },
@@ -151,7 +151,7 @@ dependencies = [
 [[package]]
 name = "bingo-sdhdf-files"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files#d7cf843b1d66953ff7fa2a356457993317ba95ef" }
+source = { git = "https://github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files#bf333545153ba15f756d3c1c414d6ea84d4e97f4" }
 dependencies = [
     { name = "bingo-sdhdf" },
     { name = "sqlalchemy" },
@@ -3495,8 +3495,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bingo-sdhdf", git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git" },
-    { name = "bingo-sdhdf-files", git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files" },
+    { name = "bingo-sdhdf", git = "https://github.com/BINGO-PB/BINGO_SDHDF.git" },
+    { name = "bingo-sdhdf-files", git = "https://github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files" },
     { name = "h5py", specifier = ">=3.10" },
     { name = "uirapuru-catalog", extras = ["db"], editable = "../uirapuru_catalog" },
 ]
@@ -3541,7 +3541,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "bingo-sdhdf-files", extras = ["db"], git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files" },
+    { name = "bingo-sdhdf-files", extras = ["db"], git = "https://github.com/BINGO-PB/BINGO_SDHDF.git?subdirectory=bingo_sdhdf_files" },
     { name = "dask", extras = ["array"], specifier = ">=2024.1" },
     { name = "datashader", specifier = ">=0.16" },
     { name = "holoviews", specifier = ">=1.19" },

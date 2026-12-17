@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite it using the metadata from this file
+  and reference the BINGO Collaboration.
+type: software
+title: "UirapuruTelescope — control, acquisition and recording for the Uirapuru radio telescope"
+authors:
+  - name: "BINGO Collaboration"
+  - name: "BINGO-PB Team"
+    website: "https://bingotelescope.org"
+repository-code: "https://github.com/BINGO-PB/uirapuru"
+url: "https://bingotelescope.org"
+abstract: >-
+  Field toolchain and telescope applications for the Uirapuru radio telescope (SKARAB backend): control, SPEAD acquisition, SDHDF recording and catalog.
+keywords:
+  - radio astronomy
+  - cosmology
+  - BINGO telescope
+  - 21cm intensity mapping
+license: MIT
+version: "0.1.0"
+date-released: 2026-12-17

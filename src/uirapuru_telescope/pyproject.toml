@@ -82,8 +82,8 @@ uirapuru-catalog = { path = "../uirapuru_catalog", editable = true }
 # To develop against a local checkout instead, replace both entries with
 # `{ path = "/path/to/BINGO_SDHDF" }` (and, for the catalog,
 # `{ path = "/path/to/BINGO_SDHDF/bingo_sdhdf_files" }`), then `uv lock`.
-bingo-sdhdf = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git" }
-bingo-sdhdf-files = { git = "ssh://git@github.com/BINGO-PB/BINGO_SDHDF.git", subdirectory = "bingo_sdhdf_files" }
+bingo-sdhdf = { git = "https://github.com/BINGO-PB/BINGO_SDHDF.git" }
+bingo-sdhdf-files = { git = "https://github.com/BINGO-PB/BINGO_SDHDF.git", subdirectory = "bingo_sdhdf_files" }
 
 # ---------------------------------------------------------------------------
 # Test suite (acquire / control / record / orchestrator)
